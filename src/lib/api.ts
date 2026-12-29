@@ -206,13 +206,47 @@ export async function uploadMediaFile(
       ? 'video/webm'
       : lower.endsWith('.mov')
         ? 'video/quicktime'
-        : 'video/mp4');
+        : lower.endsWith('.ogv') || lower.endsWith('.ogg')
+          ? 'video/ogg'
+          : 'video/mp4');
+
+  // Prefer direct signed upload to Supabase Storage so large videos bypass serverless body limits
+  try {
+    const initRes = await fetch('/api/upload-video-init', {
+      method: 'POST',
+      headers: authHeaders(token, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ mimeType: mime, fileName: file.name || 'video.mp4' }),
+    });
+    if (initRes.ok) {
+      const initData = (await initRes.json().catch(() => null)) as
+        | { mode: 'supabase-signed'; signedUrl: string; publicUrl: string; contentType: string }
+        | { mode: 'direct' }
+        | null;
+      if (initData && initData.mode === 'supabase-signed' && initData.signedUrl && initData.publicUrl) {
+        const putRes = await fetch(initData.signedUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': initData.contentType || mime,
+            'x-upsert': 'true',
+          },
+          body: file,
+        });
+        if (putRes.ok) {
+          return { url: initData.publicUrl, mediaType: 'video' };
+        }
+      }
+    }
+  } catch {
+    // Fall back to /api/upload below
+  }
+
   const res = await fetch('/api/upload', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/octet-stream',
       'X-File-Type': mime,
+      'X-File-Name': encodeURIComponent(file.name || 'video.mp4'),
     },
     body: file,
   });

@@ -14,6 +14,7 @@ import type {
   StorePublicData,
 } from './shared/types.ts';
 import {
+  createSupabaseSignedUpload,
   dbDeleteBanner,
   dbDeleteProduct,
   dbDeletePromo,
@@ -536,8 +537,10 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'video/mp4': 'mp4',
+  'video/x-m4v': 'mp4',
   'video/webm': 'webm',
   'video/quicktime': 'mov',
+  'video/ogg': 'ogv',
 };
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -547,9 +550,24 @@ const EXT_TO_MIME: Record<string, string> = {
   webp: 'image/webp',
   gif: 'image/gif',
   mp4: 'video/mp4',
+  m4v: 'video/mp4',
   webm: 'video/webm',
   mov: 'video/quicktime',
+  ogv: 'video/ogg',
 };
+
+function resolveUploadMimeAndExt(declaredMimeRaw: string, rawFileName: string): { mime: string; ext: string } | null {
+  const cleanMime = declaredMimeRaw.split(';')[0].trim().toLowerCase();
+  if (MIME_TO_EXT[cleanMime]) {
+    return { mime: cleanMime, ext: MIME_TO_EXT[cleanMime] };
+  }
+  const cleanExt = path.extname(rawFileName || '').slice(1).toLowerCase();
+  if (EXT_TO_MIME[cleanExt]) {
+    const ext = cleanExt === 'jpeg' ? 'jpg' : cleanExt === 'm4v' ? 'mp4' : cleanExt;
+    return { mime: EXT_TO_MIME[cleanExt], ext };
+  }
+  return null;
+}
 
 let initPromise: Promise<void> | null = null;
 
@@ -570,7 +588,7 @@ export function createApiApp() {
   });
 
   // Serve uploaded files and generated receipts with range support
-  app.get('/uploads/:filename', (req, res) => {
+  const handleServeUpload = (req: Request, res: Response) => {
     const filePath = safeResolveInDir(UPLOADS_DIR, req.params.filename);
     if (!filePath) {
       res.status(400).send('Invalid filename');
@@ -579,7 +597,9 @@ export function createApiApp() {
     const ext = path.extname(filePath).slice(1).toLowerCase();
     const mimeType = EXT_TO_MIME[ext] || 'application/octet-stream';
     serveFileWithRange(req, res, filePath, mimeType);
-  });
+  };
+  app.get('/uploads/:filename', handleServeUpload);
+  app.get('/api/uploads/:filename', handleServeUpload);
 
   app.get('/api/receipts/:filename', (req, res) => {
     const filePath = safeResolveInDir(RECEIPTS_DIR, req.params.filename);
@@ -604,24 +624,31 @@ export function createApiApp() {
         'image/webp',
         'image/gif',
         'video/mp4',
+        'video/x-m4v',
         'video/webm',
         'video/quicktime',
+        'video/ogg',
         'application/octet-stream',
       ],
       limit: '60mb',
     }),
     async (req, res) => {
       try {
-        const declaredMime = String(req.headers['x-file-type'] || req.headers['content-type'] || '')
-          .split(';')[0]
-          .trim()
-          .toLowerCase();
-        const ext = MIME_TO_EXT[declaredMime];
-        if (!ext) {
-          res.status(400).json({ error: 'Dəstəklənməyən fayl formatı' });
+        const declaredMime = String(req.headers['x-file-type'] || req.headers['content-type'] || '');
+        const rawFileName = String(req.headers['x-file-name'] || '');
+        let decodedName = '';
+        try {
+          decodedName = rawFileName ? decodeURIComponent(rawFileName) : '';
+        } catch {
+          decodedName = rawFileName;
+        }
+        const resolved = resolveUploadMimeAndExt(declaredMime, decodedName);
+        if (!resolved) {
+          res.status(400).json({ error: 'Dəstəklənməyən fayl formatı (MP4, WEBM, MOV, M4V, OGV)' });
           return;
         }
-        const isVideo = declaredMime.startsWith('video/');
+        const { mime, ext } = resolved;
+        const isVideo = mime.startsWith('video/');
         const buf = req.body as Buffer;
         if (!Buffer.isBuffer(buf) || buf.length === 0) {
           res.status(400).json({ error: 'Fayl boşdur' });
@@ -639,7 +666,7 @@ export function createApiApp() {
           const publicUrl = await uploadToSupabaseStorage(
             `uploads/${filename}`,
             buf,
-            declaredMime
+            mime
           );
           res.json({
             url: publicUrl,
@@ -654,12 +681,12 @@ export function createApiApp() {
         }
         fs.writeFileSync(dest, buf);
         res.json({
-          url: `/uploads/${filename}`,
+          url: `/api/uploads/${filename}`,
           mediaType: isVideo ? 'video' : 'image',
         });
       } catch (err) {
         console.error('Upload error:', err);
-        res.status(500).json({ error: 'Fayl yüklənmədi' });
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Fayl yüklənmədi' });
       }
     }
   );
@@ -702,10 +729,39 @@ export function createApiApp() {
         return;
       }
       fs.writeFileSync(dest, buf);
-      res.json({ url: `/uploads/${filename}`, mediaType: 'image' });
+      res.json({ url: `/api/uploads/${filename}`, mediaType: 'image' });
     } catch (err) {
       console.error('Image upload error:', err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Şəkil yüklənmədi' });
+    }
+  });
+
+  // Init direct video upload to Supabase Storage (bypasses Vercel 4.5MB body limit)
+  app.post('/api/upload-video-init', requireAdmin, async (req, res) => {
+    try {
+      await refreshStoreIfSupabase();
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType : '';
+      const rawName = typeof req.body?.fileName === 'string' ? req.body.fileName : '';
+      const resolved = resolveUploadMimeAndExt(rawMime, rawName);
+      if (!resolved || !resolved.mime.startsWith('video/')) {
+        res.status(400).json({ error: 'Video formatı dəstəklənmir (MP4, WEBM, MOV, M4V, OGV)' });
+        return;
+      }
+      if (!usingSupabase) {
+        res.json({ mode: 'direct' });
+        return;
+      }
+      const filename = `${crypto.randomUUID()}.${resolved.ext}`;
+      const signed = await createSupabaseSignedUpload(`uploads/${filename}`);
+      res.json({
+        mode: 'supabase-signed',
+        signedUrl: signed.signedUrl,
+        publicUrl: signed.publicUrl,
+        contentType: resolved.mime,
+      });
+    } catch (err) {
+      console.error('Video upload init error:', err);
+      res.json({ mode: 'direct' });
     }
   });
 

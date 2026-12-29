@@ -449,3 +449,25 @@ export async function uploadToSupabaseStorage(
     .getPublicUrl(objectPath);
   return data.publicUrl;
 }
+
+export async function createSupabaseSignedUpload(
+  objectPath: string
+): Promise<{ signedUrl: string; token: string; publicUrl: string }> {
+  const supabase = getClient();
+  const { data, error } = await supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .createSignedUploadUrl(objectPath, { upsert: true });
+  if (error || !data?.signedUrl || !data?.token) {
+    console.error('[Supabase] signed upload url failed:', error?.message);
+    throw new Error(error?.message || 'Supabase yükləmə linki yaradılmadı');
+  }
+  const { data: pub } = supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .getPublicUrl(objectPath);
+  return {
+    signedUrl: data.signedUrl,
+    token: data.token,
+    publicUrl: pub.publicUrl,
+  };
+}
+

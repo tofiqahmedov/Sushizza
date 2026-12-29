@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ImagePlus,
   Link as LinkIcon,
   MessageCircle,
+  Pause,
   Pencil,
+  Play,
   Plus,
+  RotateCcw,
   Scissors,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { BannerHotspot, BannerItem } from '../../shared/types.ts';
 import {
@@ -20,6 +25,7 @@ import {
   uploadMediaFile,
 } from '../lib/api.ts';
 import { extractDroppedImageUrls, isImageFile } from '../lib/imageUpload.ts';
+import { BannerBackdrop } from './BannerBackdrop.tsx';
 
 interface BannerEditorProps {
   token: string;
@@ -47,10 +53,18 @@ export function BannerEditor({
   const [title, setTitle] = useState('');
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaRatio, setMediaRatio] = useState<number | null>(null);
+  const [mediaError, setMediaError] = useState(false);
+
   const [durationSeconds, setDurationSeconds] = useState(6);
   const [videoDuration, setVideoDuration] = useState(20);
+  const [videoReady, setVideoReady] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(10);
+  const [previewTime, setPreviewTime] = useState(0);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(true);
+  const [isPreviewMuted, setIsPreviewMuted] = useState(true);
+
   const [hotspots, setHotspots] = useState<BannerHotspot[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [drawRect, setDrawRect] = useState<DrawRect | null>(null);
@@ -59,17 +73,38 @@ export function BannerEditor({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
+
+  const isPortraitOrNarrow = mediaRatio !== null && mediaRatio < 1.25;
+
+  const setVideoNode = useCallback(
+    (node: HTMLVideoElement | null) => {
+      videoPreviewRef.current = node;
+      if (node) {
+        node.defaultMuted = true;
+        node.muted = isPreviewMuted;
+        node.playsInline = true;
+      }
+    },
+    [isPreviewMuted]
+  );
 
   const resetForm = () => {
     setEditingId(null);
     setTitle('');
     setMediaType('image');
     setMediaUrl('');
+    setMediaRatio(null);
+    setMediaError(false);
     setDurationSeconds(6);
     setVideoDuration(20);
+    setVideoReady(false);
     setTrimStart(0);
     setTrimEnd(10);
+    setPreviewTime(0);
+    setIsPreviewPlaying(true);
+    setIsPreviewMuted(true);
     setHotspots([]);
     setDrawRect(null);
     setError('');
@@ -80,10 +115,16 @@ export function BannerEditor({
     setTitle(banner.title || '');
     setMediaType(banner.mediaType);
     setMediaUrl(banner.mediaUrl);
+    setMediaRatio(null);
+    setMediaError(false);
+    setVideoReady(false);
     setDurationSeconds(Math.min(20, Math.max(1, banner.durationSeconds)));
     setTrimStart(banner.trimStart || 0);
     setTrimEnd(banner.trimEnd || banner.durationSeconds || 10);
-    setVideoDuration(Math.max(20, banner.trimEnd || 20));
+    setVideoDuration(Math.max(banner.trimEnd || 10, banner.durationSeconds || 10));
+    setPreviewTime(banner.trimStart || 0);
+    setIsPreviewPlaying(true);
+    setIsPreviewMuted(true);
     setHotspots(banner.hotspots.map((h) => ({ ...h })));
     setError('');
     setNotice('');
@@ -92,24 +133,33 @@ export function BannerEditor({
   const handleUploadFile = async (file: File) => {
     setError('');
     setNotice('');
+    setMediaError(false);
     const isVid =
       file.type.startsWith('video/') ||
-      /\.(mp4|webm|mov|m4v)$/i.test(file.name || '');
+      /\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(file.name || '');
     if (!isImageFile(file) && !isVid) {
-      setError('Zəhmət olmasa şəkil və ya video faylı seçin');
+      setError('Zəhmət olmasa şəkil və ya video faylı seçin (MP4, WEBM, MOV, M4V)');
       return;
     }
-    onSetBusyLabel('Banner faylı yüklənir...');
+    if (isVid && file.size > 60 * 1024 * 1024) {
+      setError('Video maksimum 60 MB ola bilər');
+      return;
+    }
+    onSetBusyLabel(isVid ? 'Video yüklənir...' : 'Banner şəkli yüklənir...');
     try {
       const uploaded = await uploadMediaFile(token, file);
       setMediaUrl(uploaded.url);
       setMediaType(uploaded.mediaType);
+      setMediaRatio(null);
+      setVideoReady(false);
       setHotspots([]);
       if (uploaded.mediaType === 'image') {
         setDurationSeconds(6);
       } else {
         setTrimStart(0);
-        setTrimEnd(10);
+        setTrimEnd(20);
+        setPreviewTime(0);
+        setIsPreviewPlaying(true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fayl yüklənmədi');
@@ -130,6 +180,8 @@ export function BannerEditor({
     if (urls.length > 0) {
       setMediaUrl(urls[0]);
       setMediaType('image');
+      setMediaRatio(null);
+      setMediaError(false);
       setDurationSeconds(6);
       setHotspots([]);
     }
@@ -137,36 +189,138 @@ export function BannerEditor({
 
   const handleVideoLoaded = () => {
     const v = videoPreviewRef.current;
-    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+    if (!v) return;
+    setMediaError(false);
+    if (v.videoWidth > 0 && v.videoHeight > 0) {
+      setMediaRatio(v.videoWidth / v.videoHeight);
+    }
+    if (!Number.isFinite(v.duration) || v.duration <= 0) return;
     const total = Number(v.duration.toFixed(1));
     setVideoDuration(total);
-    setTrimStart((prev) => {
-      const clampedStart = Math.min(Math.max(0, prev), Math.max(0, total - 1));
+    setVideoReady(true);
+
+    setTrimStart((prevStart) => {
+      const clampedStart = Math.min(Math.max(0, prevStart), Math.max(0, total - 0.5));
       setTrimEnd((prevEnd) => {
         const defaultEnd = Math.min(total, clampedStart + 20);
-        const candidate = prevEnd > clampedStart && prevEnd <= total ? prevEnd : defaultEnd;
-        return Number(Math.min(candidate, clampedStart + 20).toFixed(1));
+        const candidate =
+          prevEnd > clampedStart + 0.4 && prevEnd <= total ? prevEnd : defaultEnd;
+        return Number(Math.min(total, Math.min(candidate, clampedStart + 20)).toFixed(1));
       });
-      return Number(clampedStart.toFixed(1));
-    });
-  };
-
-  // Loop video preview within trim range so admin clearly sees the trimmed clip
-  useEffect(() => {
-    if (mediaType !== 'video' || !mediaUrl) return;
-    const v = videoPreviewRef.current;
-    if (!v) return;
-    const id = window.setInterval(() => {
-      if (v.currentTime < trimStart - 0.1 || v.currentTime >= trimEnd) {
+      if (Math.abs(v.currentTime - clampedStart) > 0.2) {
         try {
-          v.currentTime = trimStart;
+          v.currentTime = clampedStart;
         } catch {
           // ignore
         }
       }
-    }, 150);
+      setPreviewTime(clampedStart);
+      return Number(clampedStart.toFixed(1));
+    });
+
+    v.defaultMuted = true;
+    v.muted = isPreviewMuted;
+    if (isPreviewPlaying) {
+      v.play().catch(() => {
+        v.muted = true;
+        setIsPreviewMuted(true);
+        v.play().catch(() => setIsPreviewPlaying(false));
+      });
+    }
+  };
+
+  // Sync mute state on video preview
+  useEffect(() => {
+    const v = videoPreviewRef.current;
+    if (!v) return;
+    v.muted = isPreviewMuted;
+  }, [isPreviewMuted]);
+
+  // Smooth loop inside [trimStart, trimEnd] while playing
+  useEffect(() => {
+    if (mediaType !== 'video' || !mediaUrl || !videoReady) return;
+    const v = videoPreviewRef.current;
+    if (!v) return;
+
+    const tick = () => {
+      const node = videoPreviewRef.current;
+      if (!node || node.readyState < 2) return;
+      const cur = node.currentTime;
+      setPreviewTime(cur);
+      if (!node.paused && (cur >= trimEnd - 0.06 || cur < trimStart - 0.25 || node.ended)) {
+        try {
+          node.currentTime = trimStart;
+          setPreviewTime(trimStart);
+          if (isPreviewPlaying) {
+            node.play().catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const id = window.setInterval(tick, 80);
     return () => window.clearInterval(id);
-  }, [mediaType, mediaUrl, trimStart, trimEnd]);
+  }, [mediaType, mediaUrl, videoReady, trimStart, trimEnd, isPreviewPlaying]);
+
+  const seekPreview = (timeSec: number) => {
+    const v = videoPreviewRef.current;
+    const clamped = Math.min(videoDuration, Math.max(0, timeSec));
+    setPreviewTime(clamped);
+    if (v && v.readyState >= 1) {
+      try {
+        v.currentTime = clamped;
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const togglePreviewPlay = () => {
+    const v = videoPreviewRef.current;
+    if (!v) return;
+    if (v.paused) {
+      if (v.currentTime < trimStart || v.currentTime >= trimEnd - 0.1) {
+        seekPreview(trimStart);
+      }
+      v.muted = isPreviewMuted;
+      v.play()
+        .then(() => setIsPreviewPlaying(true))
+        .catch(() => {
+          v.muted = true;
+          setIsPreviewMuted(true);
+          v.play()
+            .then(() => setIsPreviewPlaying(true))
+            .catch(() => setIsPreviewPlaying(false));
+        });
+    } else {
+      v.pause();
+      setIsPreviewPlaying(false);
+    }
+  };
+
+  const replayFromTrimStart = () => {
+    const v = videoPreviewRef.current;
+    if (!v) return;
+    seekPreview(trimStart);
+    v.muted = isPreviewMuted;
+    v.play()
+      .then(() => setIsPreviewPlaying(true))
+      .catch(() => {
+        v.muted = true;
+        setIsPreviewMuted(true);
+        v.play().catch(() => {});
+      });
+  };
+
+  const handleTimelineScrub = (e: PointerEvent<HTMLDivElement>) => {
+    const el = timelineRef.current;
+    if (!el || videoDuration <= 0) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    seekPreview(ratio * videoDuration);
+  };
 
   const toPctPoint = (e: PointerEvent<HTMLDivElement>) => {
     const el = canvasRef.current;
@@ -229,19 +383,20 @@ export function BannerEditor({
       return;
     }
     const validHotspots = hotspots.filter((h) => h.target.trim().length > 0);
+    const safeStart = Number(trimStart.toFixed(2));
+    const safeEnd = Number(
+      Math.min(videoDuration, Math.max(safeStart + 0.5, Math.min(safeStart + 20, trimEnd))).toFixed(2)
+    );
     const payload = {
       title: title.trim(),
       mediaType,
       mediaUrl,
       durationSeconds:
         mediaType === 'video'
-          ? Math.min(20, Math.max(1, Number((trimEnd - trimStart).toFixed(1))))
+          ? Math.min(20, Math.max(1, Number((safeEnd - safeStart).toFixed(1))))
           : Math.min(20, Math.max(1, Number(durationSeconds))),
-      trimStart: mediaType === 'video' ? Number(trimStart.toFixed(2)) : 0,
-      trimEnd:
-        mediaType === 'video'
-          ? Number(Math.min(trimStart + 20, trimEnd).toFixed(2))
-          : Number(durationSeconds),
+      trimStart: mediaType === 'video' ? safeStart : 0,
+      trimEnd: mediaType === 'video' ? safeEnd : Number(durationSeconds),
       hotspots: validHotspots,
     };
 
@@ -298,6 +453,10 @@ export function BannerEditor({
       }
     : null;
 
+  const trimStartPct = videoDuration > 0 ? Math.min(100, (trimStart / videoDuration) * 100) : 0;
+  const trimEndPct = videoDuration > 0 ? Math.min(100, (trimEnd / videoDuration) * 100) : 100;
+  const playheadPct = videoDuration > 0 ? Math.min(100, Math.max(0, (previewTime / videoDuration) * 100)) : 0;
+
   return (
     <div className="space-y-6">
       {/* Add / Edit Banner Card */}
@@ -335,7 +494,7 @@ export function BannerEditor({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept="image/*,video/mp4,video/webm,video/quicktime,video/x-m4v,video/ogg,video/*"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -348,7 +507,7 @@ export function BannerEditor({
             Şəkil və ya video seçin, yaxud bura sürükləyib buraxın
           </p>
           <p className="mt-0.5 text-xs text-neutral-500">
-            Şəkil və video maksimum 20 saniyə oynadılır
+            MP4 / WEBM / MOV · maksimum 20 saniyə · TikTok (şaquli) videolar da dəstəklənir
           </p>
         </div>
 
@@ -370,13 +529,24 @@ export function BannerEditor({
         {mediaUrl ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-neutral-700">
-                Düymə əlavə etmək üçün media üzərində sol üst küncdən sağ alt küncə sürükləyin
-              </p>
+              <div>
+                <p className="text-xs font-semibold text-neutral-700">
+                  Düymə əlavə etmək üçün media üzərində sol üst küncdən sağ alt küncə sürükləyin
+                </p>
+                {mediaRatio !== null ? (
+                  <p className="mt-0.5 text-[11px] text-neutral-500">
+                    {isPortraitOrNarrow
+                      ? 'Şaquli (TikTok) format aşkarlandı · yanlarda qırmızı-ağ Sushizza fonu göstərilir'
+                      : 'Üfüqi (geniş) format aşkarlandı'}
+                  </p>
+                ) : null}
+              </div>
               <button
                 type="button"
                 onClick={() => {
                   setMediaUrl('');
+                  setMediaRatio(null);
+                  setMediaError(false);
                   setHotspots([]);
                 }}
                 className="text-xs font-semibold text-[#DC1414] hover:underline"
@@ -391,24 +561,56 @@ export function BannerEditor({
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={() => setDrawRect(null)}
-              className="relative aspect-[16/9] w-full cursor-crosshair overflow-hidden rounded-xl border border-neutral-300 bg-neutral-900 select-none touch-none"
+              className={`relative flex w-full cursor-crosshair items-center justify-center overflow-hidden rounded-xl border border-neutral-300 bg-[#DC1414] select-none touch-none ${
+                isPortraitOrNarrow
+                  ? 'h-[min(62vh,460px)] min-h-[300px]'
+                  : 'aspect-[16/9]'
+              }`}
             >
-              {mediaType === 'image' ? (
+              {isPortraitOrNarrow || mediaError ? <BannerBackdrop compact /> : null}
+
+              {mediaError ? (
+                <div className="relative z-[1] px-6 text-center text-white">
+                  <p className="font-script text-2xl italic font-bold">Sushizza</p>
+                  <p className="mt-1 text-xs font-medium text-white/90">
+                    Video brauzerdə açılmadı. Zəhmət olmasa MP4 (H.264) formatında yükləyin.
+                  </p>
+                </div>
+              ) : mediaType === 'image' ? (
                 <img
                   src={mediaUrl}
                   alt="Banner önizləmə"
                   draggable={false}
-                  className="pointer-events-none h-full w-full object-cover"
+                  referrerPolicy="no-referrer"
+                  onLoad={(e) => {
+                    const img = e.currentTarget;
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setMediaRatio(img.naturalWidth / img.naturalHeight);
+                    }
+                  }}
+                  onError={() => setMediaError(true)}
+                  className={
+                    isPortraitOrNarrow
+                      ? 'pointer-events-none relative z-[1] h-full w-auto max-w-full object-contain shadow-xl ring-2 ring-white/80'
+                      : 'pointer-events-none relative z-[1] h-full w-full object-cover'
+                  }
                 />
               ) : (
                 <video
-                  ref={videoPreviewRef}
+                  key={mediaUrl}
+                  ref={setVideoNode}
                   src={mediaUrl}
-                  muted
+                  muted={isPreviewMuted}
                   autoPlay
                   playsInline
+                  preload="auto"
                   onLoadedMetadata={handleVideoLoaded}
-                  className="pointer-events-none h-full w-full object-cover"
+                  onError={() => setMediaError(true)}
+                  className={
+                    isPortraitOrNarrow
+                      ? 'pointer-events-none relative z-[1] h-full w-auto max-w-full object-contain shadow-xl ring-2 ring-white/80'
+                      : 'pointer-events-none relative z-[1] h-full w-full object-cover'
+                  }
                 />
               )}
 
@@ -422,7 +624,7 @@ export function BannerEditor({
                     width: `${spot.width}%`,
                     height: `${spot.height}%`,
                   }}
-                  className="pointer-events-none absolute border-2 border-[#DC1414] bg-[#DC1414]/25 flex items-center justify-center"
+                  className="pointer-events-none absolute z-10 flex items-center justify-center border-2 border-[#DC1414] bg-[#DC1414]/25"
                 >
                   <span className="rounded bg-[#DC1414] px-1.5 py-0.5 text-[11px] font-bold text-white shadow">
                     {idx + 1}
@@ -439,12 +641,12 @@ export function BannerEditor({
                     width: `${activeDraftRect.width}%`,
                     height: `${activeDraftRect.height}%`,
                   }}
-                  className="pointer-events-none absolute border-2 border-dashed border-white bg-[#DC1414]/30"
+                  className="pointer-events-none absolute z-10 border-2 border-dashed border-white bg-[#DC1414]/30"
                 />
               ) : null}
             </div>
 
-            {/* Duration / Video Trim Controls */}
+            {/* Duration / Interactive Live Video Trim Preview */}
             {mediaType === 'image' ? (
               <div className="rounded-xl bg-neutral-50 p-4 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-neutral-800">
@@ -466,15 +668,97 @@ export function BannerEditor({
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl bg-neutral-50 p-4 space-y-3">
-                <div className="flex items-center justify-between text-xs font-semibold text-neutral-800">
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-neutral-800">
                   <span className="flex items-center gap-1.5">
                     <Scissors className="h-3.5 w-3.5 text-[#DC1414]" />
-                    Video kəsimi (max 20 san)
+                    Video kəsimi və canlı önizləmə (max 20 san)
                   </span>
                   <span className="tabular-nums text-[#DC1414]">
                     {trimStart.toFixed(1)}s — {trimEnd.toFixed(1)}s ({Math.max(0, trimEnd - trimStart).toFixed(1)} san)
                   </span>
+                </div>
+
+                {/* Live playback controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={mediaError}
+                    onClick={togglePreviewPlay}
+                    className="flex h-9 items-center gap-1.5 rounded-lg bg-[#DC1414] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#B81010] disabled:opacity-40"
+                  >
+                    {isPreviewPlaying ? (
+                      <>
+                        <Pause className="h-3.5 w-3.5" />
+                        <span>Dayandır</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5" />
+                        <span>Önizlə</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={mediaError}
+                    onClick={replayFromTrimStart}
+                    className="flex h-9 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-40"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Kəsimin əvvəlindən bax</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={mediaError}
+                    onClick={() => setIsPreviewMuted((m) => !m)}
+                    aria-label={isPreviewMuted ? 'Səsi aç' : 'Səsi bağla'}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-40"
+                  >
+                    {isPreviewMuted ? (
+                      <VolumeX className="h-4 w-4" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" />
+                    )}
+                  </button>
+                  <span className="ml-auto text-xs font-semibold tabular-nums text-neutral-600">
+                    {previewTime.toFixed(1)}s / {videoDuration.toFixed(1)}s
+                  </span>
+                </div>
+
+                {/* Interactive visual trim timeline scrubber */}
+                <div
+                  ref={timelineRef}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    handleTimelineScrub(e);
+                  }}
+                  onPointerMove={(e) => {
+                    if (e.buttons === 1) handleTimelineScrub(e);
+                  }}
+                  className="relative h-9 w-full cursor-pointer overflow-hidden rounded-lg border border-neutral-300 bg-neutral-200 select-none touch-none"
+                  aria-label="Video önizləmə xətti"
+                >
+                  {/* Selected active trim region */}
+                  <div
+                    style={{
+                      left: `${trimStartPct}%`,
+                      width: `${Math.max(2, trimEndPct - trimStartPct)}%`,
+                    }}
+                    className="absolute inset-y-0 border-x-2 border-[#A60C0C] bg-[#DC1414]/85"
+                  />
+                  {/* Subtle left/right trim labels */}
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2.5 text-[10px] font-bold text-neutral-700">
+                    <span className="rounded bg-white/80 px-1 py-0.5 tabular-nums">0s</span>
+                    <span className="rounded bg-white/80 px-1 py-0.5 tabular-nums">
+                      {videoDuration.toFixed(1)}s
+                    </span>
+                  </div>
+                  {/* Current playhead indicator */}
+                  <div
+                    style={{ left: `${playheadPct}%` }}
+                    className="pointer-events-none absolute inset-y-0 w-1 -translate-x-1/2 bg-white shadow-[0_0_4px_rgba(0,0,0,0.65)]"
+                  />
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -485,20 +769,18 @@ export function BannerEditor({
                     <input
                       type="range"
                       min={0}
-                      max={Math.max(0, videoDuration - 1)}
+                      max={Math.max(0, Number((videoDuration - 0.5).toFixed(1)))}
                       step={0.1}
                       value={trimStart}
                       onChange={(e) => {
                         const nextStart = Number(e.target.value);
                         setTrimStart(nextStart);
                         if (trimEnd <= nextStart + 0.5) {
-                          setTrimEnd(Math.min(videoDuration, Number((nextStart + 1).toFixed(1))));
+                          setTrimEnd(Math.min(videoDuration, Number((nextStart + 0.5).toFixed(1))));
                         } else if (trimEnd - nextStart > 20) {
                           setTrimEnd(Number((nextStart + 20).toFixed(1)));
                         }
-                        if (videoPreviewRef.current) {
-                          videoPreviewRef.current.currentTime = nextStart;
-                        }
+                        seekPreview(nextStart);
                       }}
                       className="w-full accent-[#DC1414]"
                     />
@@ -509,16 +791,14 @@ export function BannerEditor({
                     </label>
                     <input
                       type="range"
-                      min={Math.min(videoDuration, trimStart + 0.5)}
-                      max={Math.min(videoDuration, trimStart + 20)}
+                      min={Math.min(videoDuration, Number((trimStart + 0.5).toFixed(1)))}
+                      max={Math.min(videoDuration, Number((trimStart + 20).toFixed(1)))}
                       step={0.1}
                       value={trimEnd}
                       onChange={(e) => {
-                        const nextEnd = Math.min(trimStart + 20, Number(e.target.value));
+                        const nextEnd = Math.min(videoDuration, Math.min(trimStart + 20, Number(e.target.value)));
                         setTrimEnd(Number(nextEnd.toFixed(1)));
-                        if (videoPreviewRef.current) {
-                          videoPreviewRef.current.currentTime = Math.max(trimStart, nextEnd - 0.5);
-                        }
+                        seekPreview(Math.max(trimStart, nextEnd - 0.15));
                       }}
                       className="w-full accent-[#DC1414]"
                     />
@@ -630,17 +910,20 @@ export function BannerEditor({
                 key={b.id}
                 className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-3"
               >
-                <div className="h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-neutral-100">
+                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-[#DC1414]">
                   {b.mediaType === 'image' ? (
                     <img
                       src={b.mediaUrl}
                       alt={b.title || 'Banner'}
+                      referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
                   ) : (
                     <video
                       src={b.mediaUrl}
                       muted
+                      playsInline
+                      preload="metadata"
                       className="h-full w-full object-cover"
                     />
                   )}

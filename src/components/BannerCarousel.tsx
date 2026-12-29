@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import type { BannerHotspot, BannerItem } from '../../shared/types.ts';
+import { BannerBackdrop } from './BannerBackdrop.tsx';
 
 interface BannerCarouselProps {
   banners: BannerItem[];
@@ -25,80 +26,114 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [isMuted, setIsMuted] = useState(true);
   const [progress, setProgress] = useState(0);
+  const [ratios, setRatios] = useState<Record<string, number>>({});
+  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const advancingRef = useRef(false);
+  const playingStartedAtRef = useRef<number | null>(null);
 
   const safeIndex = orderedBanners.length > 0 ? activeIndex % orderedBanners.length : 0;
   const activeBanner = orderedBanners[safeIndex] || null;
+  const activeRatio = activeBanner ? ratios[activeBanner.id] ?? null : null;
+  const isPortraitOrNarrow = activeRatio !== null && activeRatio < 1.25;
+  const isFailed = activeBanner ? Boolean(failedIds[activeBanner.id]) : false;
+
+  const setVideoNode = useCallback(
+    (node: HTMLVideoElement | null) => {
+      videoRef.current = node;
+      if (node) {
+        // Ensure DOM-level muted & inline attributes are set before autoplay runs
+        node.defaultMuted = true;
+        node.muted = isMuted;
+        node.playsInline = true;
+      }
+    },
+    [isMuted]
+  );
 
   useEffect(() => {
     setActiveIndex((prev) => (orderedBanners.length > 0 ? prev % orderedBanners.length : 0));
   }, [orderedBanners.length]);
 
-  // Keep muted state synced to video element
+  // Clear error state if media URL changes
+  useEffect(() => {
+    if (!activeBanner) return;
+    setFailedIds((prev) => {
+      if (!prev[activeBanner.id]) return prev;
+      const next = { ...prev };
+      delete next[activeBanner.id];
+      return next;
+    });
+  }, [activeBanner?.id, activeBanner?.mediaUrl]);
+
+  // Sync mute state cleanly to active video element
   useEffect(() => {
     const v = videoRef.current;
-    if (v) {
-      v.muted = isMuted;
-      if (!isMuted) {
-        v.play().catch(() => {
-          // If browser blocks unmuted autoplay, stay muted gracefully
-        });
-      }
+    if (!v) return;
+    v.muted = isMuted;
+    if (!isMuted && v.paused) {
+      v.play().catch(() => {
+        v.muted = true;
+        setIsMuted(true);
+        v.play().catch(() => {});
+      });
     }
-  }, [isMuted, safeIndex]);
+  }, [isMuted, safeIndex, activeBanner?.mediaUrl]);
 
   // Unstoppable automatic progression (never pauses on hover or click)
   useEffect(() => {
     if (!activeBanner) return;
     advancingRef.current = false;
+    playingStartedAtRef.current = null;
     setProgress(0);
-
-    const advanceNext = () => {
-      if (advancingRef.current) return;
-      advancingRef.current = true;
-      if (orderedBanners.length <= 1) {
-        if (activeBanner.mediaType === 'video' && videoRef.current) {
-          videoRef.current.currentTime = Math.max(0, activeBanner.trimStart || 0);
-          videoRef.current.play().catch(() => {});
-        }
-        setProgress(0);
-        setTimeout(() => {
-          advancingRef.current = false;
-        }, 120);
-        // Restart image cycle smoothly
-        if (activeBanner.mediaType === 'image') {
-          setActiveIndex((i) => i);
-        }
-      } else {
-        setActiveIndex((prev) => (prev + 1) % orderedBanners.length);
-      }
-    };
 
     const maxDurationSec = Math.min(
       20,
       Math.max(
         1,
         activeBanner.mediaType === 'video'
-          ? (activeBanner.trimEnd > activeBanner.trimStart
-              ? activeBanner.trimEnd - activeBanner.trimStart
-              : activeBanner.durationSeconds)
+          ? activeBanner.trimEnd > activeBanner.trimStart
+            ? activeBanner.trimEnd - activeBanner.trimStart
+            : activeBanner.durationSeconds
           : activeBanner.durationSeconds
       )
     );
 
-    if (activeBanner.mediaType === 'image') {
+    const advanceNext = () => {
+      if (advancingRef.current) return;
+      advancingRef.current = true;
+      if (orderedBanners.length <= 1) {
+        if (activeBanner.mediaType === 'video' && videoRef.current) {
+          const trimStart = Math.max(0, activeBanner.trimStart || 0);
+          try {
+            videoRef.current.currentTime = trimStart;
+          } catch {
+            // ignore seek errors before metadata
+          }
+          playingStartedAtRef.current = performance.now();
+          videoRef.current.play().catch(() => {});
+        }
+        setProgress(0);
+        window.setTimeout(() => {
+          advancingRef.current = false;
+        }, 120);
+      } else {
+        setActiveIndex((prev) => (prev + 1) % orderedBanners.length);
+      }
+    };
+
+    // Image banner (or failed video fallback) timed progression
+    if (activeBanner.mediaType === 'image' || failedIds[activeBanner.id]) {
       const startTs = performance.now();
-      const durationMs = maxDurationSec * 1000;
+      const durationMs = (failedIds[activeBanner.id] ? Math.min(4, maxDurationSec) : maxDurationSec) * 1000;
       const tick = window.setInterval(() => {
         const elapsed = performance.now() - startTs;
         const pct = Math.min(100, (elapsed / durationMs) * 100);
         setProgress(pct);
         if (elapsed >= durationMs) {
           if (orderedBanners.length <= 1) {
-            // Restart seamlessly without stopping
             setProgress(0);
-            setActiveIndex((prev) => prev + 1);
+            advanceNext();
           } else {
             advanceNext();
           }
@@ -107,7 +142,7 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
       return () => window.clearInterval(tick);
     }
 
-    // Video banner logic (enforces trimStart, trimEnd, and max 20s hard cap)
+    // Video banner playback (enforces trimStart, trimEnd, and max 20s hard cap)
     const v = videoRef.current;
     const trimStart = Math.max(0, activeBanner.trimStart || 0);
     const trimEnd = Math.min(
@@ -116,47 +151,79 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
     );
     const span = Math.max(0.5, trimEnd - trimStart);
 
-    const startPlayback = () => {
+    const tryPlay = () => {
       if (!v) return;
-      try {
-        if (Math.abs(v.currentTime - trimStart) > 0.25) {
-          v.currentTime = trimStart;
+      if (v.readyState >= 1) {
+        const realDuration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : trimEnd;
+        const clampedStart = Math.min(trimStart, Math.max(0, realDuration - 0.5));
+        if (clampedStart > 0.1 && Math.abs(v.currentTime - clampedStart) > 0.35 && playingStartedAtRef.current === null) {
+          try {
+            v.currentTime = clampedStart;
+          } catch {
+            // wait until seekable
+          }
         }
-      } catch {
-        // Metadata may not be ready yet
       }
+      v.defaultMuted = true;
       v.muted = isMuted;
-      v.play().catch(() => {
-        v.muted = true;
-        setIsMuted(true);
-        v.play().catch(() => {});
-      });
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          v.muted = true;
+          setIsMuted(true);
+          v.play().catch(() => {});
+        });
+      }
+    };
+
+    const onPlaying = () => {
+      if (playingStartedAtRef.current === null) {
+        playingStartedAtRef.current = performance.now();
+      }
     };
 
     if (v) {
+      v.addEventListener('loadedmetadata', tryPlay);
+      v.addEventListener('canplay', tryPlay);
+      v.addEventListener('playing', onPlaying);
       if (v.readyState >= 1) {
-        startPlayback();
-      } else {
-        v.addEventListener('loadedmetadata', startPlayback, { once: true });
+        tryPlay();
       }
     }
 
-    const startWall = performance.now();
-    const hardCapMs = span * 1000 + 800; // hard safeguard so banners never stall
+    const hardCapMs = span * 1000 + 1200;
 
     const checkVideo = window.setInterval(() => {
-      if (!videoRef.current) return;
-      const current = videoRef.current.currentTime;
-      const wallElapsed = performance.now() - startWall;
-      const pct = Math.min(100, Math.max(0, ((current - trimStart) / span) * 100));
+      const node = videoRef.current;
+      if (!node) return;
+
+      const realDur = Number.isFinite(node.duration) && node.duration > 0 ? node.duration : trimEnd;
+      const effectiveStart = Math.min(trimStart, Math.max(0, realDur - 0.5));
+      const effectiveEnd = Math.min(realDur, Math.min(effectiveStart + 20, trimEnd));
+      const effectiveSpan = Math.max(0.5, effectiveEnd - effectiveStart);
+
+      const current = node.currentTime;
+      const pct = Math.min(100, Math.max(0, ((current - effectiveStart) / effectiveSpan) * 100));
       setProgress(pct);
 
-      if (current >= trimEnd - 0.08 || videoRef.current.ended || wallElapsed >= hardCapMs) {
+      const playingElapsed =
+        playingStartedAtRef.current !== null ? performance.now() - playingStartedAtRef.current : 0;
+
+      const reachedEnd =
+        node.readyState >= 1 &&
+        playingStartedAtRef.current !== null &&
+        (current >= effectiveEnd - 0.1 || node.ended);
+
+      if (reachedEnd || (playingStartedAtRef.current !== null && playingElapsed >= hardCapMs)) {
         if (orderedBanners.length <= 1) {
-          videoRef.current.currentTime = trimStart;
-          videoRef.current.play().catch(() => {});
+          try {
+            node.currentTime = effectiveStart;
+          } catch {
+            // ignore
+          }
+          playingStartedAtRef.current = performance.now();
           setProgress(0);
-          setActiveIndex((prev) => prev + 1);
+          node.play().catch(() => {});
         } else {
           advanceNext();
         }
@@ -165,45 +232,100 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
 
     return () => {
       window.clearInterval(checkVideo);
-      if (v) v.removeEventListener('loadedmetadata', startPlayback);
+      if (v) {
+        v.removeEventListener('loadedmetadata', tryPlay);
+        v.removeEventListener('canplay', tryPlay);
+        v.removeEventListener('playing', onPlaying);
+      }
     };
-  }, [activeBanner?.id, activeIndex, orderedBanners.length]);
+  }, [activeBanner?.id, activeBanner?.mediaUrl, activeBanner?.mediaType, activeIndex, orderedBanners.length, failedIds]);
 
   if (!activeBanner) return null;
 
   return (
     <section
-      className="relative w-full overflow-hidden bg-neutral-900 select-none"
+      className="relative w-full overflow-hidden bg-[#DC1414] select-none"
       aria-label="Sushizza kampaniya banneri"
     >
-      <div className="relative aspect-[16/9] max-h-[500px] w-full sm:aspect-[21/9]">
-        {activeBanner.mediaType === 'image' ? (
+      <div
+        className={`relative flex w-full items-center justify-center overflow-hidden transition-[height] duration-300 ${
+          isPortraitOrNarrow
+            ? 'h-[min(78vh,680px)] min-h-[380px]'
+            : 'aspect-[16/9] max-h-[540px] sm:aspect-[21/9]'
+        }`}
+      >
+        {/* Red & white branded backdrop for portrait / narrow (TikTok) media and loading states */}
+        {isPortraitOrNarrow || isFailed ? <BannerBackdrop /> : null}
+
+        {isFailed ? (
+          <div className="relative z-[1] flex flex-col items-center justify-center gap-3 px-6 text-center text-white">
+            <img
+              src="/assets/aistudio/image_9ed962ab.png"
+              alt="Sushizza"
+              className="h-20 w-20 rounded-full bg-white p-1 shadow-xl"
+            />
+            <p className="font-script text-3xl italic font-bold drop-shadow-sm">
+              Sushizza
+            </p>
+            <p className="max-w-sm text-xs font-medium text-white/90">
+              Video bu brauzerdə oynadıla bilmədi (MP4 formatında yükləməyiniz tövsiyə olunur)
+            </p>
+          </div>
+        ) : activeBanner.mediaType === 'image' ? (
           <img
             key={`${activeBanner.id}-${safeIndex}`}
             src={activeBanner.mediaUrl}
             alt={activeBanner.title || 'Sushizza Banner'}
             referrerPolicy="no-referrer"
-            className="h-full w-full object-cover animate-fade-in"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                const ratio = img.naturalWidth / img.naturalHeight;
+                setRatios((prev) => ({ ...prev, [activeBanner.id]: ratio }));
+              }
+            }}
+            onError={() =>
+              setFailedIds((prev) => ({ ...prev, [activeBanner.id]: true }))
+            }
+            className={
+              isPortraitOrNarrow
+                ? 'relative z-[1] h-full w-auto max-w-full object-contain shadow-2xl shadow-black/30 ring-2 ring-white/80 animate-fade-in'
+                : 'relative z-[1] h-full w-full object-cover animate-fade-in'
+            }
           />
         ) : (
           <video
-            key={`${activeBanner.id}-${safeIndex}`}
-            ref={videoRef}
+            key={`${activeBanner.id}-${activeBanner.mediaUrl}`}
+            ref={setVideoNode}
             src={activeBanner.mediaUrl}
             playsInline
             autoPlay
             muted={isMuted}
             preload="auto"
-            className="h-full w-full object-cover animate-fade-in"
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              if (v.videoWidth > 0 && v.videoHeight > 0) {
+                const ratio = v.videoWidth / v.videoHeight;
+                setRatios((prev) => ({ ...prev, [activeBanner.id]: ratio }));
+              }
+            }}
+            onError={() =>
+              setFailedIds((prev) => ({ ...prev, [activeBanner.id]: true }))
+            }
+            className={
+              isPortraitOrNarrow
+                ? 'relative z-[1] h-full w-auto max-w-full object-contain shadow-2xl shadow-black/30 ring-2 ring-white/80 animate-fade-in'
+                : 'relative z-[1] h-full w-full object-cover animate-fade-in'
+            }
           />
         )}
 
         {/* Subtle bottom scrim only for legibility of title/progress */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-28 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
 
         {/* Optional banner caption */}
         {activeBanner.title ? (
-          <div className="pointer-events-none absolute bottom-5 left-4 right-16 sm:bottom-7 sm:left-8">
+          <div className="pointer-events-none absolute bottom-5 left-4 right-16 z-[3] sm:bottom-7 sm:left-8">
             <h2 className="font-display max-w-2xl text-xl font-bold tracking-tight text-white drop-shadow-sm sm:text-3xl md:text-4xl [text-wrap:balance]">
               {activeBanner.title}
             </h2>
@@ -244,15 +366,17 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
         })}
 
         {/* Mute / Unmute button (muted by default; user can toggle sound) */}
-        <button
-          type="button"
-          onClick={() => setIsMuted((prev) => !prev)}
-          aria-label={isMuted ? 'Səsi aç' : 'Səsi bağla'}
-          title={isMuted ? 'Səsi aç' : 'Səsi bağla'}
-          className="absolute bottom-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-white sm:bottom-6 sm:right-6"
-        >
-          {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-        </button>
+        {activeBanner.mediaType === 'video' && !isFailed ? (
+          <button
+            type="button"
+            onClick={() => setIsMuted((prev) => !prev)}
+            aria-label={isMuted ? 'Səsi aç' : 'Səsi bağla'}
+            title={isMuted ? 'Səsi aç' : 'Səsi bağla'}
+            className="absolute bottom-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-white sm:bottom-6 sm:right-6"
+          >
+            {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+          </button>
+        ) : null}
 
         {/* Sequence progress bars (purely visual indicator, banner cannot be paused) */}
         <div
@@ -268,7 +392,7 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
                 className="h-1 flex-1 overflow-hidden rounded-full bg-white/35"
               >
                 <div
-                  className="h-full bg-[#DC1414] transition-[width] duration-75 ease-linear"
+                  className="h-full bg-white transition-[width] duration-75 ease-linear"
                   style={{ width: `${fillPct}%` }}
                 />
               </div>
