@@ -1,0 +1,412 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  BannerHotspot,
+  BannerItem,
+  Product,
+  ProductAddon,
+  PromoCode,
+  SplashSettings,
+} from '../shared/types.ts';
+
+export interface SupabaseStoreSnapshot {
+  adminPasswordHash: string;
+  profileImageUrl: string;
+  whatsappNumber: string;
+  splashSettings: SplashSettings;
+  products: Product[];
+  banners: BannerItem[];
+  promos: PromoCode[];
+}
+
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+export const SUPABASE_STORAGE_BUCKET =
+  (process.env.SUPABASE_STORAGE_BUCKET || 'sushizza-media').trim() || 'sushizza-media';
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export const isSupabaseConfigured: boolean =
+  Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY && isValidHttpUrl(SUPABASE_URL));
+
+let cachedClient: SupabaseClient | null = null;
+
+function getClient(): SupabaseClient {
+  if (!isSupabaseConfigured) {
+    throw new Error('Supabase konfiqurasiya edilməyib');
+  }
+  if (!cachedClient) {
+    cachedClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+  }
+  return cachedClient;
+}
+
+function toNumber(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function toNullableNumber(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function mapProductRow(row: Record<string, unknown>): Product {
+  const discountType =
+    row.discount_type === 'percent' || row.discount_type === 'fixed'
+      ? row.discount_type
+      : 'none';
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    category: String(row.category || 'Digər'),
+    price: toNumber(row.price, 0),
+    discountType,
+    discountValue: toNumber(row.discount_value, 0),
+    ingredients: typeof row.ingredients === 'string' ? row.ingredients : '',
+    imageUrl: String(row.image_url || '/assets/aistudio/image_9ed962ab.png'),
+    addons: Array.isArray(row.addons) ? (row.addons as ProductAddon[]) : [],
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+function mapBannerRow(row: Record<string, unknown>): BannerItem {
+  return {
+    id: String(row.id),
+    mediaType: row.media_type === 'video' ? 'video' : 'image',
+    mediaUrl: String(row.media_url || ''),
+    title: typeof row.title === 'string' ? row.title : '',
+    durationSeconds: toNumber(row.duration_seconds, 6),
+    trimStart: toNumber(row.trim_start, 0),
+    trimEnd: toNumber(row.trim_end, 6),
+    hotspots: Array.isArray(row.hotspots) ? (row.hotspots as BannerHotspot[]) : [],
+    order: toNumber(row.sort_order, 0),
+  };
+}
+
+function mapPromoRow(row: Record<string, unknown>): PromoCode {
+  return {
+    id: String(row.id),
+    code: String(row.code || '').toUpperCase(),
+    discountType: row.discount_type === 'fixed' ? 'fixed' : 'percent',
+    discountValue: toNumber(row.discount_value, 0),
+    minOrderAmount: toNullableNumber(row.min_order_amount),
+    maxOrderAmount: toNullableNumber(row.max_order_amount),
+    maxDiscountAmount: toNullableNumber(row.max_discount_amount),
+    active: row.active !== false,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export function isMissingTableError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return (
+    err.code === 'PGRST205' ||
+    err.code === '42P01' ||
+    /could not find the table|relation .* does not exist|schema cache/i.test(err.message || '')
+  );
+}
+
+export async function ensureSupabaseSeeded(
+  initial: SupabaseStoreSnapshot
+): Promise<'ready' | 'missing_schema'> {
+  const supabase = getClient();
+  const { data: existing, error: selectErr } = await supabase
+    .from('store_settings')
+    .select('id')
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (selectErr) {
+    if (isMissingTableError(selectErr)) {
+      return 'missing_schema';
+    }
+    throw new Error(`Supabase xətası: ${selectErr.message}`);
+  }
+
+  if (existing) return 'ready';
+
+  const { error: settingsErr } = await supabase.from('store_settings').insert({
+    id: 1,
+    admin_password_hash: initial.adminPasswordHash,
+    profile_image_url: initial.profileImageUrl,
+    whatsapp_number: initial.whatsappNumber,
+    splash_settings: initial.splashSettings,
+  });
+  if (settingsErr) {
+    console.error('[Supabase] seed store_settings failed:', settingsErr.message);
+    throw new Error('Supabase ilkin ayarları yazılmadı');
+  }
+
+  if (initial.products.length > 0) {
+    const { error: prodErr } = await supabase.from('products').upsert(
+      initial.products.map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        price: p.price,
+        discount_type: p.discountType || 'none',
+        discount_value: p.discountValue || 0,
+        ingredients: p.ingredients || '',
+        image_url: p.imageUrl,
+        addons: p.addons,
+        created_at: p.createdAt,
+      })),
+      { onConflict: 'id' }
+    );
+    if (prodErr) console.error('[Supabase] seed products failed:', prodErr.message);
+  }
+
+  if (initial.banners.length > 0) {
+    const { error: banErr } = await supabase.from('banners').upsert(
+      initial.banners.map((b) => ({
+        id: b.id,
+        media_type: b.mediaType,
+        media_url: b.mediaUrl,
+        title: b.title || '',
+        duration_seconds: b.durationSeconds,
+        trim_start: b.trimStart,
+        trim_end: b.trimEnd,
+        hotspots: b.hotspots,
+        sort_order: b.order,
+      })),
+      { onConflict: 'id' }
+    );
+    if (banErr) console.error('[Supabase] seed banners failed:', banErr.message);
+  }
+
+  if (initial.promos.length > 0) {
+    const { error: promoErr } = await supabase.from('promos').upsert(
+      initial.promos.map((pr) => ({
+        id: pr.id,
+        code: pr.code.toUpperCase(),
+        discount_type: pr.discountType,
+        discount_value: pr.discountValue,
+        min_order_amount: pr.minOrderAmount,
+        max_order_amount: pr.maxOrderAmount,
+        max_discount_amount: pr.maxDiscountAmount,
+        active: pr.active,
+        created_at: pr.createdAt,
+      })),
+      { onConflict: 'id' }
+    );
+    if (promoErr) console.warn('[Supabase] seed promos failed:', promoErr.message);
+  }
+
+  return 'ready';
+}
+
+export async function loadSupabaseStore(): Promise<SupabaseStoreSnapshot> {
+  const supabase = getClient();
+  const [settingsRes, productsRes, bannersRes, promosRes] = await Promise.all([
+    supabase.from('store_settings').select('*').eq('id', 1).single(),
+    supabase.from('products').select('*').order('created_at', { ascending: false }),
+    supabase.from('banners').select('*').order('sort_order', { ascending: true }),
+    supabase.from('promos').select('*').order('created_at', { ascending: false }),
+  ]);
+
+  if (settingsRes.error) {
+    console.error('[Supabase] load store_settings failed:', settingsRes.error.message);
+    throw new Error('Verilənlər bazasından ayarlar oxunmadı');
+  }
+  if (productsRes.error) {
+    console.error('[Supabase] load products failed:', productsRes.error.message);
+    throw new Error('Məhsullar oxunmadı');
+  }
+  if (bannersRes.error) {
+    console.error('[Supabase] load banners failed:', bannersRes.error.message);
+    throw new Error('Bannerlər oxunmadı');
+  }
+  if (promosRes.error) {
+    console.error('[Supabase] load promos failed:', promosRes.error.message);
+    throw new Error('Promo kodlar oxunmadı');
+  }
+
+  const s = settingsRes.data as Record<string, unknown>;
+  const splashRaw = (s.splash_settings || {}) as Partial<SplashSettings>;
+  const splashSettings: SplashSettings = {
+    mode: splashRaw.mode === 'random' ? 'random' : 'fixed',
+    fixedSeconds: toNumber(splashRaw.fixedSeconds, 2.8),
+    randomSeconds:
+      Array.isArray(splashRaw.randomSeconds) && splashRaw.randomSeconds.length === 4
+        ? [
+            toNumber(splashRaw.randomSeconds[0], 1.8),
+            toNumber(splashRaw.randomSeconds[1], 2.5),
+            toNumber(splashRaw.randomSeconds[2], 3.2),
+            toNumber(splashRaw.randomSeconds[3], 4.0),
+          ]
+        : [1.8, 2.5, 3.2, 4.0],
+  };
+
+  return {
+    adminPasswordHash: String(s.admin_password_hash || ''),
+    profileImageUrl: String(s.profile_image_url || '/assets/aistudio/image_9ed962ab.png'),
+    whatsappNumber: String(s.whatsapp_number || '994603909696'),
+    splashSettings,
+    products: (productsRes.data || []).map((r) => mapProductRow(r as Record<string, unknown>)),
+    banners: (bannersRes.data || []).map((r) => mapBannerRow(r as Record<string, unknown>)),
+    promos: (promosRes.data || []).map((r) => mapPromoRow(r as Record<string, unknown>)),
+  };
+}
+
+export async function dbUpdateSettings(patch: {
+  adminPasswordHash?: string;
+  profileImageUrl?: string;
+  splashSettings?: SplashSettings;
+}): Promise<void> {
+  const supabase = getClient();
+  const updateObj: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.adminPasswordHash !== undefined) updateObj.admin_password_hash = patch.adminPasswordHash;
+  if (patch.profileImageUrl !== undefined) updateObj.profile_image_url = patch.profileImageUrl;
+  if (patch.splashSettings !== undefined) updateObj.splash_settings = patch.splashSettings;
+
+  const { error } = await supabase.from('store_settings').update(updateObj).eq('id', 1);
+  if (error) {
+    console.error('[Supabase] update settings failed:', error.message);
+    throw new Error('Ayarlar saxlanılmadı');
+  }
+}
+
+export async function dbUpsertProduct(product: Product): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase.from('products').upsert(
+    {
+      id: product.id,
+      name: product.name,
+      category: product.category,
+      price: product.price,
+      discount_type: product.discountType || 'none',
+      discount_value: product.discountValue || 0,
+      ingredients: product.ingredients || '',
+      image_url: product.imageUrl,
+      addons: product.addons,
+      created_at: product.createdAt,
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    console.error('[Supabase] upsert product failed:', error.message);
+    throw new Error('Məhsul yadda saxlanılmadı');
+  }
+}
+
+export async function dbDeleteProduct(id: string): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase.from('products').delete().eq('id', id);
+  if (error) {
+    console.error('[Supabase] delete product failed:', error.message);
+    throw new Error('Məhsul silinmədi');
+  }
+}
+
+export async function dbUpsertBanner(banner: BannerItem): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase.from('banners').upsert(
+    {
+      id: banner.id,
+      media_type: banner.mediaType,
+      media_url: banner.mediaUrl,
+      title: banner.title || '',
+      duration_seconds: banner.durationSeconds,
+      trim_start: banner.trimStart,
+      trim_end: banner.trimEnd,
+      hotspots: banner.hotspots,
+      sort_order: banner.order,
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    console.error('[Supabase] upsert banner failed:', error.message);
+    throw new Error('Banner yadda saxlanılmadı');
+  }
+}
+
+export async function dbDeleteBanner(id: string): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase.from('banners').delete().eq('id', id);
+  if (error) {
+    console.error('[Supabase] delete banner failed:', error.message);
+    throw new Error('Banner silinmədi');
+  }
+}
+
+export async function dbReorderBanners(banners: BannerItem[]): Promise<void> {
+  const supabase = getClient();
+  const updates = banners.map((b) =>
+    supabase.from('banners').update({ sort_order: b.order }).eq('id', b.id)
+  );
+  const results = await Promise.all(updates);
+  const firstErr = results.find((r) => r.error)?.error;
+  if (firstErr) {
+    console.error('[Supabase] reorder banners failed:', firstErr.message);
+    throw new Error('Banner sıralaması yenilənmədi');
+  }
+}
+
+export async function dbUpsertPromo(promo: PromoCode): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase.from('promos').upsert(
+    {
+      id: promo.id,
+      code: promo.code.toUpperCase(),
+      discount_type: promo.discountType,
+      discount_value: promo.discountValue,
+      min_order_amount: promo.minOrderAmount,
+      max_order_amount: promo.maxOrderAmount,
+      max_discount_amount: promo.maxDiscountAmount,
+      active: promo.active,
+      created_at: promo.createdAt,
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    console.error('[Supabase] upsert promo failed:', error.message);
+    throw new Error('Promo kod yadda saxlanılmadı');
+  }
+}
+
+export async function dbDeletePromo(id: string): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase.from('promos').delete().eq('id', id);
+  if (error) {
+    console.error('[Supabase] delete promo failed:', error.message);
+    throw new Error('Promo kod silinmədi');
+  }
+}
+
+export async function uploadToSupabaseStorage(
+  objectPath: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<string> {
+  const supabase = getClient();
+  const { error } = await supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .upload(objectPath, buffer, {
+      contentType,
+      upsert: true,
+      cacheControl: '86400',
+    });
+  if (error) {
+    console.error('[Supabase] storage upload failed:', error.message);
+    throw new Error('Fayl Supabase Storage-a yüklənmədi');
+  }
+  const { data } = supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .getPublicUrl(objectPath);
+  return data.publicUrl;
+}

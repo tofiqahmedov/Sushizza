@@ -3,7 +3,6 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { createServer as createViteServer } from 'vite';
 import type {
   BannerHotspot,
   BannerItem,
@@ -14,10 +13,25 @@ import type {
   StoreAdminData,
   StorePublicData,
 } from './shared/types.ts';
+import {
+  dbDeleteBanner,
+  dbDeleteProduct,
+  dbDeletePromo,
+  dbReorderBanners,
+  dbUpdateSettings,
+  dbUpsertBanner,
+  dbUpsertProduct,
+  dbUpsertPromo,
+  ensureSupabaseSeeded,
+  isSupabaseConfigured,
+  loadSupabaseStore,
+  uploadToSupabaseStorage,
+} from './server/supabase.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
-const DATA_DIR = path.resolve(ROOT_DIR, 'data');
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL ? '/tmp/sushizza-data' : path.resolve(ROOT_DIR, 'data');
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const RECEIPTS_DIR = path.resolve(DATA_DIR, 'receipts');
 const STORE_FILE = path.resolve(DATA_DIR, 'store.json');
@@ -196,6 +210,66 @@ function saveStore(nextStore: PersistedStore): void {
   fs.renameSync(tempPath, STORE_FILE);
 }
 
+let usingSupabase = false;
+let lastSupabaseProbeAt = 0;
+let supabaseSchemaMissingLogged = false;
+const SUPABASE_REPROBE_MS = 10_000;
+
+async function tryConnectSupabase(seedSource: PersistedStore): Promise<boolean> {
+  if (!isSupabaseConfigured) return false;
+  lastSupabaseProbeAt = Date.now();
+  try {
+    const status = await ensureSupabaseSeeded(seedSource);
+    if (status === 'missing_schema') {
+      usingSupabase = false;
+      if (!supabaseSchemaMissingLogged) {
+        supabaseSchemaMissingLogged = true;
+        console.warn(
+          '[Store] Supabase qoşuldu, lakin cədvəllər hələ yaradılmayıb. Zəhmət olmasa supabase/schema.sql skriptini Supabase SQL Editor-da icra edin. Hazırda lokal yaddaş işləyir.'
+        );
+      }
+      return false;
+    }
+    store = await loadSupabaseStore();
+    usingSupabase = true;
+    supabaseSchemaMissingLogged = false;
+    console.log('[Store] Connected to Supabase PostgreSQL & Storage');
+    return true;
+  } catch (err) {
+    usingSupabase = false;
+    console.warn(
+      '[Store] Supabase connection pending, continuing on local disk:',
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  }
+}
+
+async function initStore(): Promise<void> {
+  const localInitial = loadStore();
+  store = localInitial;
+  if (!isSupabaseConfigured) {
+    console.log('[Store] Using local disk store (add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY in Secrets to enable Supabase)');
+    return;
+  }
+  await tryConnectSupabase(localInitial);
+}
+
+async function refreshStoreIfSupabase(): Promise<void> {
+  if (!isSupabaseConfigured) return;
+  if (!usingSupabase) {
+    if (Date.now() - lastSupabaseProbeAt >= SUPABASE_REPROBE_MS) {
+      await tryConnectSupabase(store);
+    }
+    return;
+  }
+  try {
+    store = await loadSupabaseStore();
+  } catch (err) {
+    console.warn('[Store] Supabase refresh warning:', err instanceof Error ? err.message : err);
+  }
+}
+
 function normalizeSplashSettings(input: unknown): SplashSettings {
   const fallback: SplashSettings = {
     mode: 'fixed',
@@ -320,15 +394,52 @@ function getAdminStore(): StoreAdminData {
   };
 }
 
-// In-memory admin sessions & simple rate limiter
+// Stateless HMAC-signed admin sessions (survives serverless cold starts) + simple rate limiter
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12;
-const activeSessions = new Map<string, number>();
+const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+const revokedTokens = new Set<string>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
-function cleanupExpiredSessions() {
-  const now = Date.now();
-  for (const [token, expiresAt] of activeSessions.entries()) {
-    if (expiresAt <= now) activeSessions.delete(token);
+function getSessionSecret(): string {
+  const configured = (process.env.SESSION_SECRET || '').trim();
+  if (configured) return configured;
+  return `${store?.adminPasswordHash || EPHEMERAL_SESSION_SECRET}`;
+}
+
+function issueSessionToken(): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      exp: Date.now() + SESSION_TTL_MS,
+      nonce: crypto.randomBytes(8).toString('hex'),
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySessionToken(token: string): boolean {
+  if (!token || revokedTokens.has(token)) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, providedSig] = parts;
+  if (!payload || !providedSig) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  try {
+    const a = Buffer.from(providedSig, 'utf-8');
+    const b = Buffer.from(expectedSig, 'utf-8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      exp?: number;
+    };
+    return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  } catch {
+    return false;
   }
 }
 
@@ -341,15 +452,12 @@ function extractBearerToken(req: Request): string | null {
 }
 
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  cleanupExpiredSessions();
   const token = extractBearerToken(req);
   if (!token) {
     res.status(401).json({ error: 'İcazə tələb olunur' });
     return;
   }
-  const expiresAt = activeSessions.get(token);
-  if (!expiresAt || expiresAt <= Date.now()) {
-    activeSessions.delete(token);
+  if (!verifySessionToken(token)) {
     res.status(401).json({ error: 'Sessiya bitib, yenidən daxil olun' });
     return;
   }
@@ -426,11 +534,23 @@ const EXT_TO_MIME: Record<string, string> = {
   mov: 'video/quicktime',
 };
 
-store = loadStore();
+let initPromise: Promise<void> | null = null;
 
-async function bootstrap() {
+function ensureInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = initStore();
+  }
+  return initPromise;
+}
+
+export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
+
+  app.use(async (_req, _res, next) => {
+    await ensureInitialized();
+    next();
+  });
 
   // Serve uploaded files and generated receipts with range support
   app.get('/uploads/:filename', (req, res) => {
@@ -473,7 +593,7 @@ async function bootstrap() {
       ],
       limit: '60mb',
     }),
-    (req, res) => {
+    async (req, res) => {
       try {
         const declaredMime = String(req.headers['x-file-type'] || req.headers['content-type'] || '')
           .split(';')[0]
@@ -498,6 +618,18 @@ async function bootstrap() {
           return;
         }
         const filename = `${crypto.randomUUID()}.${ext}`;
+        if (usingSupabase) {
+          const publicUrl = await uploadToSupabaseStorage(
+            `uploads/${filename}`,
+            buf,
+            declaredMime
+          );
+          res.json({
+            url: publicUrl,
+            mediaType: isVideo ? 'video' : 'image',
+          });
+          return;
+        }
         const dest = safeResolveInDir(UPLOADS_DIR, filename);
         if (!dest) {
           res.status(400).json({ error: 'Fayl adı etibarsızdır' });
@@ -519,13 +651,15 @@ async function bootstrap() {
   app.use('/api', express.json({ limit: '10mb' }));
 
   // Public store data
-  app.get('/api/store', (_req, res) => {
+  app.get('/api/store', async (_req, res) => {
+    await refreshStoreIfSupabase();
     res.setHeader('Cache-Control', 'no-store');
     res.json(getPublicStore());
   });
 
   // Public promo code validation
-  app.post('/api/promo/validate', (req, res) => {
+  app.post('/api/promo/validate', async (req, res) => {
+    await refreshStoreIfSupabase();
     const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
     const subtotal = Number(req.body?.subtotal);
     if (!rawCode) {
@@ -576,7 +710,7 @@ async function bootstrap() {
   });
 
   // Public receipt PNG saving so WhatsApp message link opens the live image
-  app.post('/api/receipts', (req, res) => {
+  app.post('/api/receipts', async (req, res) => {
     try {
       const dataUrl = typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl : '';
       const match = /^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
@@ -592,6 +726,16 @@ async function bootstrap() {
       }
       const id = `sz-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
       const filename = `${id}.${ext}`;
+      if (usingSupabase) {
+        const mime = ext === 'png' ? 'image/png' : 'image/jpeg';
+        const publicUrl = await uploadToSupabaseStorage(`receipts/${filename}`, buf, mime);
+        res.json({
+          id,
+          url: publicUrl,
+          absoluteUrl: publicUrl,
+        });
+        return;
+      }
       const dest = safeResolveInDir(RECEIPTS_DIR, filename);
       if (!dest) {
         res.status(400).json({ error: 'Fayl adı etibarsızdır' });
@@ -622,7 +766,8 @@ async function bootstrap() {
   });
 
   // Auth routes
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
+    await refreshStoreIfSupabase();
     const ip = req.ip || 'unknown';
     const now = Date.now();
     const record = loginAttempts.get(ip);
@@ -643,33 +788,35 @@ async function bootstrap() {
     }
 
     loginAttempts.delete(ip);
-    cleanupExpiredSessions();
-    const token = crypto.randomBytes(32).toString('hex');
-    activeSessions.set(token, now + SESSION_TTL_MS);
+    const token = issueSessionToken();
     res.json({ token });
   });
 
   app.post('/api/auth/logout', (req, res) => {
     const token = extractBearerToken(req);
-    if (token) activeSessions.delete(token);
+    if (token) revokedTokens.add(token);
     res.json({ ok: true });
   });
 
   // Admin full data
-  app.get('/api/admin/data', requireAdmin, (_req, res) => {
+  app.get('/api/admin/data', requireAdmin, async (_req, res) => {
+    await refreshStoreIfSupabase();
     res.setHeader('Cache-Control', 'no-store');
     res.json(getAdminStore());
   });
 
   // Admin settings (profile photo, splash timing, password)
-  app.put('/api/admin/settings', requireAdmin, (req, res) => {
+  app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     const body = req.body || {};
+    let nextPasswordHash: string | undefined;
+    let nextProfileUrl: string | undefined;
+    let nextSplash: SplashSettings | undefined;
     if (typeof body.profileImageUrl === 'string') {
       const cleaned = sanitizeUrlOrPath(body.profileImageUrl);
-      if (cleaned) store.profileImageUrl = cleaned;
+      if (cleaned) nextProfileUrl = cleaned;
     }
     if (body.splashSettings) {
-      store.splashSettings = normalizeSplashSettings(body.splashSettings);
+      nextSplash = normalizeSplashSettings(body.splashSettings);
     }
     if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
       const nextPass = body.newPassword.trim();
@@ -677,14 +824,28 @@ async function bootstrap() {
         res.status(400).json({ error: 'Şifrə ən azı 4 simvol olmalıdır' });
         return;
       }
-      store.adminPasswordHash = hashPassword(nextPass);
+      nextPasswordHash = hashPassword(nextPass);
     }
-    saveStore(store);
-    res.json(getAdminStore());
+    try {
+      if (usingSupabase) {
+        await dbUpdateSettings({
+          adminPasswordHash: nextPasswordHash,
+          profileImageUrl: nextProfileUrl,
+          splashSettings: nextSplash,
+        });
+      }
+      if (nextProfileUrl) store.profileImageUrl = nextProfileUrl;
+      if (nextSplash) store.splashSettings = nextSplash;
+      if (nextPasswordHash) store.adminPasswordHash = nextPasswordHash;
+      if (!usingSupabase) saveStore(store);
+      res.json(getAdminStore());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Ayarlar saxlanılmadı' });
+    }
   });
 
   // Admin products CRUD
-  app.post('/api/admin/products', requireAdmin, (req, res) => {
+  app.post('/api/admin/products', requireAdmin, async (req, res) => {
     const body = req.body || {};
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
     const category = typeof body.category === 'string' ? body.category.trim().slice(0, 60) || 'Digər' : 'Digər';
@@ -718,12 +879,19 @@ async function bootstrap() {
       addons: sanitizeAddons(body.addons),
       createdAt: new Date().toISOString(),
     };
-    store.products.unshift(product);
-    saveStore(store);
-    res.status(201).json(product);
+    try {
+      if (usingSupabase) {
+        await dbUpsertProduct(product);
+      }
+      store.products.unshift(product);
+      if (!usingSupabase) saveStore(store);
+      res.status(201).json(product);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Məhsul əlavə edilmədi' });
+    }
   });
 
-  app.put('/api/admin/products/:id', requireAdmin, (req, res) => {
+  app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
     const idx = store.products.findIndex((p) => p.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Məhsul tapılmadı' });
@@ -770,24 +938,39 @@ async function bootstrap() {
       imageUrl,
       addons: body.addons !== undefined ? sanitizeAddons(body.addons) : existing.addons,
     };
-    store.products[idx] = updated;
-    saveStore(store);
-    res.json(updated);
+    try {
+      if (usingSupabase) {
+        await dbUpsertProduct(updated);
+      }
+      store.products[idx] = updated;
+      if (!usingSupabase) saveStore(store);
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Məhsul yenilənmədi' });
+    }
   });
 
-  app.delete('/api/admin/products/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
     const before = store.products.length;
-    store.products = store.products.filter((p) => p.id !== req.params.id);
-    if (store.products.length === before) {
+    const nextProducts = store.products.filter((p) => p.id !== req.params.id);
+    if (nextProducts.length === before) {
       res.status(404).json({ error: 'Məhsul tapılmadı' });
       return;
     }
-    saveStore(store);
-    res.json({ ok: true });
+    try {
+      if (usingSupabase) {
+        await dbDeleteProduct(req.params.id);
+      }
+      store.products = nextProducts;
+      if (!usingSupabase) saveStore(store);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Məhsul silinmədi' });
+    }
   });
 
   // Admin banners CRUD
-  app.post('/api/admin/banners', requireAdmin, (req, res) => {
+  app.post('/api/admin/banners', requireAdmin, async (req, res) => {
     const body = req.body || {};
     const mediaType = body.mediaType === 'video' ? 'video' : 'image';
     const mediaUrl = sanitizeUrlOrPath(body.mediaUrl);
@@ -827,12 +1010,19 @@ async function bootstrap() {
       hotspots: sanitizeHotspots(body.hotspots),
       order: store.banners.length,
     };
-    store.banners.push(banner);
-    saveStore(store);
-    res.status(201).json(banner);
+    try {
+      if (usingSupabase) {
+        await dbUpsertBanner(banner);
+      }
+      store.banners.push(banner);
+      if (!usingSupabase) saveStore(store);
+      res.status(201).json(banner);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Banner əlavə edilmədi' });
+    }
   });
 
-  app.put('/api/admin/banners/reorder', requireAdmin, (req, res) => {
+  app.put('/api/admin/banners/reorder', requireAdmin, async (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
     const byId = new Map(store.banners.map((b) => [b.id, b]));
     const reordered: BannerItem[] = [];
@@ -846,12 +1036,19 @@ async function bootstrap() {
     for (const leftover of byId.values()) {
       reordered.push({ ...leftover, order: reordered.length });
     }
-    store.banners = reordered;
-    saveStore(store);
-    res.json(store.banners);
+    try {
+      if (usingSupabase) {
+        await dbReorderBanners(reordered);
+      }
+      store.banners = reordered;
+      if (!usingSupabase) saveStore(store);
+      res.json(store.banners);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Sıralama yenilənmədi' });
+    }
   });
 
-  app.put('/api/admin/banners/:id', requireAdmin, (req, res) => {
+  app.put('/api/admin/banners/:id', requireAdmin, async (req, res) => {
     const idx = store.banners.findIndex((b) => b.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Banner tapılmadı' });
@@ -887,26 +1084,42 @@ async function bootstrap() {
       trimEnd,
       hotspots: body.hotspots !== undefined ? sanitizeHotspots(body.hotspots) : existing.hotspots,
     };
-    store.banners[idx] = updated;
-    saveStore(store);
-    res.json(updated);
+    try {
+      if (usingSupabase) {
+        await dbUpsertBanner(updated);
+      }
+      store.banners[idx] = updated;
+      if (!usingSupabase) saveStore(store);
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Banner yenilənmədi' });
+    }
   });
 
-  app.delete('/api/admin/banners/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/banners/:id', requireAdmin, async (req, res) => {
     const before = store.banners.length;
-    store.banners = store.banners
+    const nextBanners = store.banners
       .filter((b) => b.id !== req.params.id)
       .map((b, i) => ({ ...b, order: i }));
-    if (store.banners.length === before) {
+    if (nextBanners.length === before) {
       res.status(404).json({ error: 'Banner tapılmadı' });
       return;
     }
-    saveStore(store);
-    res.json({ ok: true });
+    try {
+      if (usingSupabase) {
+        await dbDeleteBanner(req.params.id);
+        await dbReorderBanners(nextBanners);
+      }
+      store.banners = nextBanners;
+      if (!usingSupabase) saveStore(store);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Banner silinmədi' });
+    }
   });
 
   // Admin promo codes CRUD
-  app.post('/api/admin/promos', requireAdmin, (req, res) => {
+  app.post('/api/admin/promos', requireAdmin, async (req, res) => {
     const body = req.body || {};
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase().slice(0, 40) : '';
     const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
@@ -936,12 +1149,19 @@ async function bootstrap() {
       active: body.active !== false,
       createdAt: new Date().toISOString(),
     };
-    store.promos.unshift(promo);
-    saveStore(store);
-    res.status(201).json(promo);
+    try {
+      if (usingSupabase) {
+        await dbUpsertPromo(promo);
+      }
+      store.promos.unshift(promo);
+      if (!usingSupabase) saveStore(store);
+      res.status(201).json(promo);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Promo kod əlavə edilmədi' });
+    }
   });
 
-  app.put('/api/admin/promos/:id', requireAdmin, (req, res) => {
+  app.put('/api/admin/promos/:id', requireAdmin, async (req, res) => {
     const idx = store.promos.findIndex((p) => p.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Promo kod tapılmadı' });
@@ -980,20 +1200,35 @@ async function bootstrap() {
       maxDiscountAmount: parseOptNum(body.maxDiscountAmount, existing.maxDiscountAmount),
       active: typeof body.active === 'boolean' ? body.active : existing.active,
     };
-    store.promos[idx] = updated;
-    saveStore(store);
-    res.json(updated);
+    try {
+      if (usingSupabase) {
+        await dbUpsertPromo(updated);
+      }
+      store.promos[idx] = updated;
+      if (!usingSupabase) saveStore(store);
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Promo kod yenilənmədi' });
+    }
   });
 
-  app.delete('/api/admin/promos/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/promos/:id', requireAdmin, async (req, res) => {
     const before = store.promos.length;
-    store.promos = store.promos.filter((p) => p.id !== req.params.id);
-    if (store.promos.length === before) {
+    const nextPromos = store.promos.filter((p) => p.id !== req.params.id);
+    if (nextPromos.length === before) {
       res.status(404).json({ error: 'Promo kod tapılmadı' });
       return;
     }
-    saveStore(store);
-    res.json({ ok: true });
+    try {
+      if (usingSupabase) {
+        await dbDeletePromo(req.params.id);
+      }
+      store.promos = nextPromos;
+      if (!usingSupabase) saveStore(store);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Promo kod silinmədi' });
+    }
   });
 
   // Unknown API handler
@@ -1001,7 +1236,15 @@ async function bootstrap() {
     res.status(404).json({ error: 'Endpoint tapılmadı' });
   });
 
+  return app;
+}
+
+async function bootstrap() {
+  await ensureInitialized();
+  const app = createApiApp();
+
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1020,7 +1263,9 @@ async function bootstrap() {
   });
 }
 
-bootstrap().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL) {
+  bootstrap().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
