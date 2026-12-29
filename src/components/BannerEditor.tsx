@@ -556,94 +556,106 @@ export function BannerEditor({
             </div>
 
             <div
-              ref={canvasRef}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={() => setDrawRect(null)}
-              className={`relative flex w-full cursor-crosshair items-center justify-center overflow-hidden rounded-xl border border-neutral-300 bg-[#DC1414] select-none touch-none ${
+              className={`relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-neutral-300 bg-[#DC1414] select-none ${
                 isPortraitOrNarrow
                   ? 'h-[min(62vh,460px)] min-h-[300px]'
-                  : 'aspect-[16/9]'
+                  : 'min-h-[180px]'
               }`}
             >
-              {isPortraitOrNarrow || mediaError ? <BannerBackdrop compact /> : null}
+              <BannerBackdrop compact />
 
-              {mediaError ? (
-                <div className="relative z-[1] px-6 text-center text-white">
-                  <p className="font-script text-2xl italic font-bold">Sushizza</p>
-                  <p className="mt-1 text-xs font-medium text-white/90">
-                    Video brauzerdə açılmadı. Zəhmət olmasa MP4 (H.264) formatında yükləyin.
-                  </p>
-                </div>
-              ) : mediaType === 'image' ? (
-                <img
-                  src={mediaUrl}
-                  alt="Banner önizləmə"
-                  draggable={false}
-                  referrerPolicy="no-referrer"
-                  onLoad={(e) => {
-                    const img = e.currentTarget;
-                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                      setMediaRatio(img.naturalWidth / img.naturalHeight);
-                    }
-                  }}
-                  onError={() => setMediaError(true)}
-                  className={
-                    isPortraitOrNarrow
-                      ? 'pointer-events-none relative z-[1] h-full w-auto max-w-full object-contain shadow-xl ring-2 ring-white/80'
-                      : 'pointer-events-none relative z-[1] h-full w-full object-cover'
-                  }
-                />
-              ) : (
-                <video
-                  key={mediaUrl}
-                  ref={setVideoNode}
-                  src={mediaUrl}
-                  muted={isPreviewMuted}
-                  autoPlay
-                  playsInline
-                  preload="auto"
-                  onLoadedMetadata={handleVideoLoaded}
-                  onError={() => setMediaError(true)}
-                  className={
-                    isPortraitOrNarrow
-                      ? 'pointer-events-none relative z-[1] h-full w-auto max-w-full object-contain shadow-xl ring-2 ring-white/80'
-                      : 'pointer-events-none relative z-[1] h-full w-full object-cover'
-                  }
-                />
-              )}
+              <div
+                ref={canvasRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={() => setDrawRect(null)}
+                style={
+                  isPortraitOrNarrow
+                    ? {
+                        height: '100%',
+                        maxWidth: '100%',
+                        ...(mediaRatio ? { aspectRatio: `${mediaRatio}` } : {}),
+                      }
+                    : {
+                        width: '100%',
+                        ...(mediaRatio ? { aspectRatio: `${mediaRatio}` } : {}),
+                      }
+                }
+                className={`relative z-[1] cursor-crosshair touch-none flex items-center justify-center ${
+                  isPortraitOrNarrow
+                    ? 'h-full w-auto max-w-full shadow-xl ring-2 ring-white/80'
+                    : 'w-full'
+                }`}
+              >
+                {mediaError ? (
+                  <div className="px-6 py-10 text-center text-white">
+                    <p className="font-script text-2xl italic font-bold">Sushizza</p>
+                    <p className="mt-1 text-xs font-medium text-white/90">
+                      Video brauzerdə açılmadı. Zəhmət olmasa MP4 (H.264) formatında yükləyin.
+                    </p>
+                  </div>
+                ) : mediaType === 'image' ? (
+                  <img
+                    src={mediaUrl}
+                    alt="Banner önizləmə"
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setMediaRatio(img.naturalWidth / img.naturalHeight);
+                      }
+                    }}
+                    onError={() => setMediaError(true)}
+                    className="pointer-events-none block h-full w-full object-contain"
+                  />
+                ) : (
+                  <video
+                    key={mediaUrl}
+                    ref={setVideoNode}
+                    src={mediaUrl}
+                    muted={isPreviewMuted}
+                    autoPlay
+                    playsInline
+                    preload="auto"
+                    onLoadedMetadata={handleVideoLoaded}
+                    onError={() => setMediaError(true)}
+                    className="pointer-events-none block h-full w-full object-contain"
+                  />
+                )}
 
-              {/* Existing drawn hotspots */}
-              {hotspots.map((spot, idx) => (
-                <div
-                  key={spot.id}
-                  style={{
-                    left: `${spot.x}%`,
-                    top: `${spot.y}%`,
-                    width: `${spot.width}%`,
-                    height: `${spot.height}%`,
-                  }}
-                  className="pointer-events-none absolute z-10 flex items-center justify-center border-2 border-[#DC1414] bg-[#DC1414]/25"
-                >
-                  <span className="rounded bg-[#DC1414] px-1.5 py-0.5 text-[11px] font-bold text-white shadow">
-                    {idx + 1}
-                  </span>
-                </div>
-              ))}
+                {/* Existing drawn hotspots */}
+                {hotspots.map((spot, idx) => (
+                  <div
+                    key={spot.id}
+                    style={{
+                      left: `${spot.x}%`,
+                      top: `${spot.y}%`,
+                      width: `${spot.width}%`,
+                      height: `${spot.height}%`,
+                    }}
+                    className="pointer-events-none absolute z-10 flex items-center justify-center border-2 border-[#DC1414] bg-[#DC1414]/25"
+                  >
+                    <span className="rounded bg-[#DC1414] px-1.5 py-0.5 text-[11px] font-bold text-white shadow">
+                      {idx + 1}
+                    </span>
+                  </div>
+                ))}
 
-              {/* Active drag rectangle */}
-              {activeDraftRect ? (
-                <div
-                  style={{
-                    left: `${activeDraftRect.left}%`,
-                    top: `${activeDraftRect.top}%`,
-                    width: `${activeDraftRect.width}%`,
-                    height: `${activeDraftRect.height}%`,
-                  }}
-                  className="pointer-events-none absolute z-10 border-2 border-dashed border-white bg-[#DC1414]/30"
-                />
-              ) : null}
+                {/* Active drag rectangle */}
+                {activeDraftRect ? (
+                  <div
+                    style={{
+                      left: `${activeDraftRect.left}%`,
+                      top: `${activeDraftRect.top}%`,
+                      width: `${activeDraftRect.width}%`,
+                      height: `${activeDraftRect.height}%`,
+                    }}
+                    className="pointer-events-none absolute z-10 border-2 border-dashed border-white bg-[#DC1414]/30"
+                  />
+                ) : null}
+              </div>
             </div>
 
             {/* Duration / Interactive Live Video Trim Preview */}

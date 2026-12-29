@@ -242,23 +242,27 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
 
   if (!activeBanner) return null;
 
+  const mediaAspectStyle = activeRatio
+    ? { aspectRatio: `${activeRatio}` }
+    : undefined;
+
   return (
     <section
       className="relative w-full overflow-hidden bg-[#DC1414] select-none"
       aria-label="Sushizza kampaniya banneri"
     >
       <div
-        className={`relative flex w-full items-center justify-center overflow-hidden transition-[height] duration-300 ${
+        className={`relative flex w-full items-center justify-center overflow-hidden ${
           isPortraitOrNarrow
-            ? 'h-[min(78vh,680px)] min-h-[380px]'
-            : 'aspect-[16/9] max-h-[540px] sm:aspect-[21/9]'
+            ? 'h-[min(80vh,700px)] min-h-[380px]'
+            : 'min-h-[180px]'
         }`}
       >
-        {/* Red & white branded backdrop for portrait / narrow (TikTok) media and loading states */}
-        {isPortraitOrNarrow || isFailed ? <BannerBackdrop /> : null}
+        {/* Red & white branded backdrop fills any margin around narrow/tall or capped banners */}
+        <BannerBackdrop />
 
         {isFailed ? (
-          <div className="relative z-[1] flex flex-col items-center justify-center gap-3 px-6 text-center text-white">
+          <div className="relative z-[1] flex min-h-[260px] flex-col items-center justify-center gap-3 px-6 py-12 text-center text-white">
             <img
               src="/assets/aistudio/image_9ed962ab.png"
               alt="Sushizza"
@@ -271,99 +275,123 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
               Video bu brauzerdə oynadıla bilmədi (MP4 formatında yükləməyiniz tövsiyə olunur)
             </p>
           </div>
-        ) : activeBanner.mediaType === 'image' ? (
-          <img
-            key={`${activeBanner.id}-${safeIndex}`}
-            src={activeBanner.mediaUrl}
-            alt={activeBanner.title || 'Sushizza Banner'}
-            referrerPolicy="no-referrer"
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                const ratio = img.naturalWidth / img.naturalHeight;
-                setRatios((prev) => ({ ...prev, [activeBanner.id]: ratio }));
-              }
-            }}
-            onError={() =>
-              setFailedIds((prev) => ({ ...prev, [activeBanner.id]: true }))
-            }
-            className={
-              isPortraitOrNarrow
-                ? 'relative z-[1] h-full w-auto max-w-full object-contain shadow-2xl shadow-black/30 ring-2 ring-white/80 animate-fade-in'
-                : 'relative z-[1] h-full w-full object-cover animate-fade-in'
-            }
-          />
         ) : (
-          <video
-            key={`${activeBanner.id}-${activeBanner.mediaUrl}`}
-            ref={setVideoNode}
-            src={activeBanner.mediaUrl}
-            playsInline
-            autoPlay
-            muted={isMuted}
-            preload="auto"
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (v.videoWidth > 0 && v.videoHeight > 0) {
-                const ratio = v.videoWidth / v.videoHeight;
-                setRatios((prev) => ({ ...prev, [activeBanner.id]: ratio }));
-              }
-            }}
-            onError={() =>
-              setFailedIds((prev) => ({ ...prev, [activeBanner.id]: true }))
-            }
-            className={
+          <div
+            style={
               isPortraitOrNarrow
-                ? 'relative z-[1] h-full w-auto max-w-full object-contain shadow-2xl shadow-black/30 ring-2 ring-white/80 animate-fade-in'
-                : 'relative z-[1] h-full w-full object-cover animate-fade-in'
+                ? {
+                    height: '100%',
+                    maxWidth: '100%',
+                    ...(mediaAspectStyle || {}),
+                  }
+                : activeRatio
+                  ? {
+                      aspectRatio: `${activeRatio}`,
+                      width: `min(100%, calc(82vh * ${activeRatio}))`,
+                    }
+                  : { width: '100%' }
             }
-          />
+            className={`relative z-[1] flex items-center justify-center ${
+              isPortraitOrNarrow
+                ? 'h-full w-auto max-w-full shadow-2xl shadow-black/30 ring-2 ring-white/80'
+                : 'mx-auto max-w-full shadow-2xl shadow-black/20'
+            }`}
+          >
+            {activeBanner.mediaType === 'image' ? (
+              <img
+                key={`${activeBanner.id}-${safeIndex}`}
+                src={activeBanner.mediaUrl}
+                alt={activeBanner.title || 'Sushizza Banner'}
+                referrerPolicy="no-referrer"
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    const ratio = img.naturalWidth / img.naturalHeight;
+                    setRatios((prev) => ({ ...prev, [activeBanner.id]: ratio }));
+                  }
+                }}
+                onError={() =>
+                  setFailedIds((prev) => ({ ...prev, [activeBanner.id]: true }))
+                }
+                className={
+                  isPortraitOrNarrow
+                    ? 'block h-full w-full object-contain animate-fade-in'
+                    : 'block max-h-[82vh] h-full w-full object-contain animate-fade-in'
+                }
+              />
+            ) : (
+              <video
+                key={`${activeBanner.id}-${activeBanner.mediaUrl}`}
+                ref={setVideoNode}
+                src={activeBanner.mediaUrl}
+                playsInline
+                autoPlay
+                muted={isMuted}
+                preload="auto"
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (v.videoWidth > 0 && v.videoHeight > 0) {
+                    const ratio = v.videoWidth / v.videoHeight;
+                    setRatios((prev) => ({ ...prev, [activeBanner.id]: ratio }));
+                  }
+                }}
+                onError={() =>
+                  setFailedIds((prev) => ({ ...prev, [activeBanner.id]: true }))
+                }
+                className={
+                  isPortraitOrNarrow
+                    ? 'block h-full w-full object-contain animate-fade-in'
+                    : 'block max-h-[82vh] h-full w-full object-contain animate-fade-in'
+                }
+              />
+            )}
+
+            {/* Interactive Hotspot Regions aligned directly to the uncropped media */}
+            {activeBanner.hotspots.map((spot) => {
+              const href = getHotspotHref(spot);
+              return (
+                <a
+                  key={spot.id}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={
+                    spot.label ||
+                    (spot.actionType === 'whatsapp'
+                      ? 'WhatsApp ilə əlaqə'
+                      : 'Linkə keçid')
+                  }
+                  title={spot.label || undefined}
+                  style={{
+                    left: `${spot.x}%`,
+                    top: `${spot.y}%`,
+                    width: `${spot.width}%`,
+                    height: `${spot.height}%`,
+                  }}
+                  className="group absolute z-10 cursor-pointer rounded-sm transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  {spot.label ? (
+                    <span className="pointer-events-none absolute bottom-1 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white group-hover:block">
+                      {spot.label}
+                    </span>
+                  ) : null}
+                </a>
+              );
+            })}
+          </div>
         )}
 
-        {/* Subtle bottom scrim only for legibility of title/progress */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-28 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
-
-        {/* Optional banner caption */}
+        {/* Scrim & caption only when a banner title is actually set */}
         {activeBanner.title ? (
-          <div className="pointer-events-none absolute bottom-5 left-4 right-16 z-[3] sm:bottom-7 sm:left-8">
-            <h2 className="font-display max-w-2xl text-xl font-bold tracking-tight text-white drop-shadow-sm sm:text-3xl md:text-4xl [text-wrap:balance]">
-              {activeBanner.title}
-            </h2>
-          </div>
+          <>
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-24 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+            <div className="pointer-events-none absolute bottom-4 left-4 right-16 z-[3] sm:bottom-6 sm:left-8">
+              <h2 className="font-display max-w-2xl text-xl font-bold tracking-tight text-white drop-shadow-sm sm:text-3xl md:text-4xl [text-wrap:balance]">
+                {activeBanner.title}
+              </h2>
+            </div>
+          </>
         ) : null}
-
-        {/* Interactive Hotspot Regions drawn from Admin Panel */}
-        {activeBanner.hotspots.map((spot) => {
-          const href = getHotspotHref(spot);
-          return (
-            <a
-              key={spot.id}
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={
-                spot.label ||
-                (spot.actionType === 'whatsapp'
-                  ? 'WhatsApp ilə əlaqə'
-                  : 'Linkə keçid')
-              }
-              title={spot.label || undefined}
-              style={{
-                left: `${spot.x}%`,
-                top: `${spot.y}%`,
-                width: `${spot.width}%`,
-                height: `${spot.height}%`,
-              }}
-              className="group absolute z-10 cursor-pointer rounded-sm transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              {spot.label ? (
-                <span className="pointer-events-none absolute bottom-1 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white group-hover:block">
-                  {spot.label}
-                </span>
-              ) : null}
-            </a>
-          );
-        })}
 
         {/* Mute / Unmute button (muted by default; user can toggle sound) */}
         {activeBanner.mediaType === 'video' && !isFailed ? (
@@ -372,33 +400,33 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
             onClick={() => setIsMuted((prev) => !prev)}
             aria-label={isMuted ? 'Səsi aç' : 'Səsi bağla'}
             title={isMuted ? 'Səsi aç' : 'Səsi bağla'}
-            className="absolute bottom-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-white sm:bottom-6 sm:right-6"
+            className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-white sm:bottom-5 sm:right-5"
           >
             {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
           </button>
         ) : null}
+      </div>
 
-        {/* Sequence progress bars (purely visual indicator, banner cannot be paused) */}
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex gap-1 px-2 pb-1.5"
-          aria-hidden="true"
-        >
-          {orderedBanners.map((b, idx) => {
-            const fillPct =
-              idx < safeIndex ? 100 : idx === safeIndex ? progress : 0;
-            return (
+      {/* Sequence progress strip below banner so it never overlaps bottom banner buttons */}
+      <div
+        className="flex gap-1 bg-neutral-900/90 px-2 py-1"
+        aria-hidden="true"
+      >
+        {orderedBanners.map((b, idx) => {
+          const fillPct =
+            idx < safeIndex ? 100 : idx === safeIndex ? progress : 0;
+          return (
+            <div
+              key={b.id}
+              className="h-1 flex-1 overflow-hidden rounded-full bg-white/30"
+            >
               <div
-                key={b.id}
-                className="h-1 flex-1 overflow-hidden rounded-full bg-white/35"
-              >
-                <div
-                  className="h-full bg-white transition-[width] duration-75 ease-linear"
-                  style={{ width: `${fillPct}%` }}
-                />
-              </div>
-            );
-          })}
-        </div>
+                className="h-full bg-[#DC1414] transition-[width] duration-75 ease-linear"
+                style={{ width: `${fillPct}%` }}
+              />
+            </div>
+          );
+        })}
       </div>
     </section>
   );
