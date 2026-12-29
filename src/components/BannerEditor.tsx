@@ -25,7 +25,7 @@ import {
   uploadMediaFile,
 } from '../lib/api.ts';
 import { extractDroppedImageUrls, isImageFile } from '../lib/imageUpload.ts';
-import { BannerBackdrop } from './BannerBackdrop.tsx';
+import { BannerBackdrop, BannerSideLogoPanel } from './BannerBackdrop.tsx';
 
 interface BannerEditorProps {
   token: string;
@@ -562,7 +562,8 @@ export function BannerEditor({
                   : 'min-h-[180px]'
               }`}
             >
-              <BannerBackdrop compact />
+              <BannerBackdrop />
+              <BannerSideLogoPanel compact />
 
               <div
                 ref={canvasRef}
@@ -582,7 +583,7 @@ export function BannerEditor({
                         ...(mediaRatio ? { aspectRatio: `${mediaRatio}` } : {}),
                       }
                 }
-                className={`relative z-[1] cursor-crosshair touch-none flex items-center justify-center ${
+                className={`relative z-[1] shrink-0 cursor-crosshair touch-none flex items-center justify-center ${
                   isPortraitOrNarrow
                     ? 'h-full w-auto max-w-full shadow-xl ring-2 ring-white/80'
                     : 'w-full'
@@ -656,6 +657,7 @@ export function BannerEditor({
                   />
                 ) : null}
               </div>
+              <BannerSideLogoPanel compact />
             </div>
 
             {/* Duration / Interactive Live Video Trim Preview */}

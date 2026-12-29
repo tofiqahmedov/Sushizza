@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import type { BannerHotspot, BannerItem } from '../../shared/types.ts';
-import { BannerBackdrop } from './BannerBackdrop.tsx';
+import { BannerBackdrop, BannerSideLogoPanel } from './BannerBackdrop.tsx';
 
 interface BannerCarouselProps {
   banners: BannerItem[];
@@ -276,27 +276,29 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
             </p>
           </div>
         ) : (
-          <div
-            style={
-              isPortraitOrNarrow
-                ? {
-                    height: '100%',
-                    maxWidth: '100%',
-                    ...(mediaAspectStyle || {}),
-                  }
-                : activeRatio
+          <>
+            <BannerSideLogoPanel />
+            <div
+              style={
+                isPortraitOrNarrow
                   ? {
-                      aspectRatio: `${activeRatio}`,
-                      width: `min(100%, calc(82vh * ${activeRatio}))`,
+                      height: '100%',
+                      maxWidth: '100%',
+                      ...(mediaAspectStyle || {}),
                     }
-                  : { width: '100%' }
-            }
-            className={`relative z-[1] flex items-center justify-center ${
-              isPortraitOrNarrow
-                ? 'h-full w-auto max-w-full shadow-2xl shadow-black/30 ring-2 ring-white/80'
-                : 'mx-auto max-w-full shadow-2xl shadow-black/20'
-            }`}
-          >
+                  : activeRatio
+                    ? {
+                        aspectRatio: `${activeRatio}`,
+                        width: `min(100%, calc(82vh * ${activeRatio}))`,
+                      }
+                    : { width: '100%' }
+              }
+              className={`relative z-[1] flex shrink-0 items-center justify-center ${
+                isPortraitOrNarrow
+                  ? 'h-full w-auto max-w-full shadow-2xl shadow-black/30 ring-2 ring-white/80'
+                  : 'max-w-full shadow-2xl shadow-black/20'
+              }`}
+            >
             {activeBanner.mediaType === 'image' ? (
               <img
                 key={`${activeBanner.id}-${safeIndex}`}
@@ -379,6 +381,8 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
               );
             })}
           </div>
+          <BannerSideLogoPanel />
+          </>
         )}
 
         {/* Scrim & caption only when a banner title is actually set */}
