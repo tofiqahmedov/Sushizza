@@ -1,0 +1,1026 @@
+import 'dotenv/config';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { createServer as createViteServer } from 'vite';
+import type {
+  BannerHotspot,
+  BannerItem,
+  Product,
+  ProductAddon,
+  PromoCode,
+  SplashSettings,
+  StoreAdminData,
+  StorePublicData,
+} from './shared/types.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+const ROOT_DIR = process.cwd();
+const DATA_DIR = path.resolve(ROOT_DIR, 'data');
+const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
+const RECEIPTS_DIR = path.resolve(DATA_DIR, 'receipts');
+const STORE_FILE = path.resolve(DATA_DIR, 'store.json');
+
+const WHATSAPP_NUMBER = '994603909696';
+const DEFAULT_LOGO_URL = '/assets/aistudio/image_9ed962ab.png';
+
+for (const dir of [DATA_DIR, UPLOADS_DIR, RECEIPTS_DIR]) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+interface PersistedStore extends StoreAdminData {
+  adminPasswordHash: string;
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, hashHex] = parts;
+  if (!salt || !hashHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(hashHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function createInitialStore(): PersistedStore {
+  const now = new Date().toISOString();
+  const initialPass = (process.env.ADMIN_PASSCODE || 'sushizza2026').trim();
+  return {
+    adminPasswordHash: hashPassword(initialPass),
+    profileImageUrl: DEFAULT_LOGO_URL,
+    whatsappNumber: WHATSAPP_NUMBER,
+    splashSettings: {
+      mode: 'fixed',
+      fixedSeconds: 2.8,
+      randomSeconds: [1.8, 2.5, 3.2, 4.0],
+    },
+    banners: [
+      {
+        id: 'banner-hero-1',
+        mediaType: 'image',
+        mediaUrl: '/src/assets/images/hero_sushizza_combo_1798557422621.jpg',
+        title: 'Suşi və Pizza bir arada',
+        durationSeconds: 7,
+        trimStart: 0,
+        trimEnd: 7,
+        order: 0,
+        hotspots: [],
+      },
+    ],
+    products: [
+      {
+        id: 'prod-philadelphia',
+        name: 'Philadelphia Roll',
+        category: 'Suşi',
+        price: 12.5,
+        discountType: 'percent',
+        discountValue: 15,
+        ingredients: 'Təzə qızılbalıq, krem pendir, avokado, xiyar, nori, suşi düyüsü',
+        imageUrl: '/src/assets/images/sushi_philadelphia_roll_1798557422499.jpg',
+        addons: [
+          { id: 'add-phi-1', name: 'Əlavə soya sousu', price: 0.5 },
+          { id: 'add-phi-2', name: 'Vasabi + zəncəfil', price: 0.8 },
+          { id: 'add-phi-3', name: 'Acılı sous', price: 0.5 },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod-pepperoni',
+        name: 'Pepperoni Pizza',
+        category: 'Pizza',
+        price: 14.0,
+        discountType: 'none',
+        discountValue: 0,
+        ingredients: 'Xırtıldayan xəmir, pomidor sousu, mozzarella pendiri, pepperoni kolbasası, təzə reyhan',
+        imageUrl: '/src/assets/images/pizza_pepperoni_classic_1798557422192.jpg',
+        addons: [
+          { id: 'add-pep-1', name: 'Əlavə mozzarella', price: 2.0 },
+          { id: 'add-pep-2', name: 'Acılı bibər (jalapeno)', price: 1.0 },
+          { id: 'add-pep-3', name: 'Sarımsaqlı sous', price: 0.7 },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod-dragon',
+        name: 'Dragon Roll',
+        category: 'Suşi',
+        price: 15.0,
+        discountType: 'fixed',
+        discountValue: 2.0,
+        ingredients: 'Krevet tempura, avokado, unagi sousu, küncüt, krem pendir, tobiko',
+        imageUrl: '/src/assets/images/sushi_dragon_roll_1798557423713.jpg',
+        addons: [
+          { id: 'add-drg-1', name: 'Unagi sousu', price: 0.8 },
+          { id: 'add-drg-2', name: 'Acılı mayonez', price: 0.6 },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod-doner',
+        name: 'Toyuq Lavaş Dönər',
+        category: 'Dönər',
+        price: 4.5,
+        discountType: 'none',
+        discountValue: 0,
+        ingredients: 'Lavaş, ədviyyatlı toyuq əti, təzə xiyar, pomidor, kahı, sarımsaqlı sous',
+        imageUrl: '/src/assets/images/doner_lavash_wrap_1798557423610.jpg',
+        addons: [
+          { id: 'add-dnr-1', name: 'Acılı', price: 0.5 },
+          { id: 'add-dnr-2', name: 'Əlavə pendir', price: 0.8 },
+          { id: 'add-dnr-3', name: 'Kartof fri içində', price: 1.0 },
+        ],
+        createdAt: now,
+      },
+    ],
+    promos: [
+      {
+        id: 'promo-welcome',
+        code: 'SUSHIZZA10',
+        discountType: 'percent',
+        discountValue: 10,
+        minOrderAmount: 15,
+        maxOrderAmount: null,
+        maxDiscountAmount: 10,
+        active: true,
+        createdAt: now,
+      },
+    ],
+  };
+}
+
+let store: PersistedStore;
+
+function loadStore(): PersistedStore {
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<PersistedStore>;
+      if (parsed && typeof parsed.adminPasswordHash === 'string') {
+        return {
+          adminPasswordHash: parsed.adminPasswordHash,
+          profileImageUrl:
+            typeof parsed.profileImageUrl === 'string' && parsed.profileImageUrl
+              ? parsed.profileImageUrl
+              : DEFAULT_LOGO_URL,
+          whatsappNumber: WHATSAPP_NUMBER,
+          splashSettings: normalizeSplashSettings(parsed.splashSettings),
+          banners: Array.isArray(parsed.banners) ? parsed.banners : [],
+          products: Array.isArray(parsed.products) ? parsed.products : [],
+          promos: Array.isArray(parsed.promos) ? parsed.promos : [],
+        };
+      }
+    }
+  } catch (err) {
+    console.error('Failed to read store.json, recreating:', err);
+  }
+  const initial = createInitialStore();
+  saveStore(initial);
+  return initial;
+}
+
+function saveStore(nextStore: PersistedStore): void {
+  const tempPath = `${STORE_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(nextStore, null, 2), 'utf-8');
+  fs.renameSync(tempPath, STORE_FILE);
+}
+
+function normalizeSplashSettings(input: unknown): SplashSettings {
+  const fallback: SplashSettings = {
+    mode: 'fixed',
+    fixedSeconds: 2.8,
+    randomSeconds: [1.8, 2.5, 3.2, 4.0],
+  };
+  if (!input || typeof input !== 'object') return fallback;
+  const obj = input as Partial<SplashSettings>;
+  const mode = obj.mode === 'random' ? 'random' : 'fixed';
+  const clampSec = (v: unknown, def: number) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return def;
+    return Math.min(15, Math.max(0.5, Number(n.toFixed(1))));
+  };
+  const fixedSeconds = clampSec(obj.fixedSeconds, 2.8);
+  const rawArr = Array.isArray(obj.randomSeconds) ? obj.randomSeconds : fallback.randomSeconds;
+  const randomSeconds: [number, number, number, number] = [
+    clampSec(rawArr[0], 1.8),
+    clampSec(rawArr[1], 2.5),
+    clampSec(rawArr[2], 3.2),
+    clampSec(rawArr[3], 4.0),
+  ];
+  return { mode, fixedSeconds, randomSeconds };
+}
+
+function sanitizeUrlOrPath(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const val = raw.trim();
+  if (!val) return '';
+  if (val.startsWith('/') && !val.startsWith('//')) return val;
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function sanitizeHotspots(input: unknown): BannerHotspot[] {
+  if (!Array.isArray(input)) return [];
+  const result: BannerHotspot[] = [];
+  for (const h of input.slice(0, 20)) {
+    if (!h || typeof h !== 'object') continue;
+    const item = h as Partial<BannerHotspot>;
+    const clampPct = (v: unknown) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 0;
+      return Math.min(100, Math.max(0, Number(n.toFixed(2))));
+    };
+    const x = clampPct(item.x);
+    const y = clampPct(item.y);
+    const width = Math.min(100 - x, Math.max(2, clampPct(item.width)));
+    const height = Math.min(100 - y, Math.max(2, clampPct(item.height)));
+    const actionType = item.actionType === 'whatsapp' ? 'whatsapp' : 'link';
+    let target = typeof item.target === 'string' ? item.target.trim() : '';
+    if (actionType === 'link') {
+      if (target && !/^https?:\/\//i.test(target) && !target.startsWith('/')) {
+        target = `https://${target}`;
+      }
+      target = sanitizeUrlOrPath(target);
+      if (!target) continue;
+    } else {
+      target = target.replace(/[^\d+]/g, '');
+      if (!target) continue;
+    }
+    result.push({
+      id:
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 64)
+          : crypto.randomUUID(),
+      x,
+      y,
+      width,
+      height,
+      actionType,
+      target,
+      label: typeof item.label === 'string' ? item.label.trim().slice(0, 80) : '',
+    });
+  }
+  return result;
+}
+
+function sanitizeAddons(input: unknown): ProductAddon[] {
+  if (!Array.isArray(input)) return [];
+  const out: ProductAddon[] = [];
+  for (const a of input.slice(0, 30)) {
+    if (!a || typeof a !== 'object') continue;
+    const item = a as Partial<ProductAddon>;
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 100) : '';
+    if (!name) continue;
+    const rawPrice = Number(item.price);
+    const price = Number.isFinite(rawPrice) ? Math.max(0, Number(rawPrice.toFixed(2))) : 0;
+    out.push({
+      id:
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 64)
+          : crypto.randomUUID(),
+      name,
+      price,
+    });
+  }
+  return out;
+}
+
+function getPublicStore(): StorePublicData {
+  return {
+    profileImageUrl: store.profileImageUrl,
+    splashSettings: store.splashSettings,
+    whatsappNumber: store.whatsappNumber,
+    products: store.products,
+    banners: [...store.banners].sort((a, b) => a.order - b.order),
+  };
+}
+
+function getAdminStore(): StoreAdminData {
+  return {
+    ...getPublicStore(),
+    promos: store.promos,
+  };
+}
+
+// In-memory admin sessions & simple rate limiter
+const SESSION_TTL_MS = 1000 * 60 * 60 * 12;
+const activeSessions = new Map<string, number>();
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function cleanupExpiredSessions() {
+  const now = Date.now();
+  for (const [token, expiresAt] of activeSessions.entries()) {
+    if (expiresAt <= now) activeSessions.delete(token);
+  }
+}
+
+function extractBearerToken(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || typeof auth !== 'string') return null;
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  return token || null;
+}
+
+function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  cleanupExpiredSessions();
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'İcazə tələb olunur' });
+    return;
+  }
+  const expiresAt = activeSessions.get(token);
+  if (!expiresAt || expiresAt <= Date.now()) {
+    activeSessions.delete(token);
+    res.status(401).json({ error: 'Sessiya bitib, yenidən daxil olun' });
+    return;
+  }
+  next();
+}
+
+function safeResolveInDir(baseDir: string, filename: string): string | null {
+  const cleanName = path.basename(filename);
+  if (!cleanName || cleanName !== filename || !/^[a-zA-Z0-9._-]+$/.test(cleanName)) {
+    return null;
+  }
+  const resolved = path.resolve(baseDir, cleanName);
+  if (!resolved.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+function serveFileWithRange(req: Request, res: Response, filePath: string, mimeType: string) {
+  if (!fs.existsSync(filePath)) {
+    res.status(404).send('Not found');
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      res.status(416).send('Range Not Satisfiable');
+      return;
+    }
+    const start = match[1] ? parseInt(match[1], 10) : 0;
+    const end = match[2] ? Math.min(fileSize - 1, parseInt(match[2], 10)) : fileSize - 1;
+    if (start >= fileSize || end >= fileSize || start > end) {
+      res.status(416).send('Range Not Satisfiable');
+      return;
+    }
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(fileSize));
+  fs.createReadStream(filePath).pipe(res);
+}
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+};
+
+store = loadStore();
+
+async function bootstrap() {
+  const app = express();
+  app.set('trust proxy', 1);
+
+  // Serve uploaded files and generated receipts with range support
+  app.get('/uploads/:filename', (req, res) => {
+    const filePath = safeResolveInDir(UPLOADS_DIR, req.params.filename);
+    if (!filePath) {
+      res.status(400).send('Invalid filename');
+      return;
+    }
+    const ext = path.extname(filePath).slice(1).toLowerCase();
+    const mimeType = EXT_TO_MIME[ext] || 'application/octet-stream';
+    serveFileWithRange(req, res, filePath, mimeType);
+  });
+
+  app.get('/api/receipts/:filename', (req, res) => {
+    const filePath = safeResolveInDir(RECEIPTS_DIR, req.params.filename);
+    if (!filePath) {
+      res.status(400).send('Invalid filename');
+      return;
+    }
+    const ext = path.extname(filePath).slice(1).toLowerCase();
+    const mimeType = EXT_TO_MIME[ext] || 'image/png';
+    serveFileWithRange(req, res, filePath, mimeType);
+  });
+
+  // Raw binary upload route (must be before global json parser)
+  app.post(
+    '/api/upload',
+    requireAdmin,
+    express.raw({
+      type: [
+        'image/jpeg',
+        'image/jpg',
+        'image/png',
+        'image/webp',
+        'image/gif',
+        'video/mp4',
+        'video/webm',
+        'video/quicktime',
+        'application/octet-stream',
+      ],
+      limit: '60mb',
+    }),
+    (req, res) => {
+      try {
+        const declaredMime = String(req.headers['x-file-type'] || req.headers['content-type'] || '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        const ext = MIME_TO_EXT[declaredMime];
+        if (!ext) {
+          res.status(400).json({ error: 'Dəstəklənməyən fayl formatı' });
+          return;
+        }
+        const isVideo = declaredMime.startsWith('video/');
+        const buf = req.body as Buffer;
+        if (!Buffer.isBuffer(buf) || buf.length === 0) {
+          res.status(400).json({ error: 'Fayl boşdur' });
+          return;
+        }
+        const maxBytes = isVideo ? 60 * 1024 * 1024 : 15 * 1024 * 1024;
+        if (buf.length > maxBytes) {
+          res.status(413).json({
+            error: isVideo ? 'Video maksimum 60 MB ola bilər' : 'Şəkil maksimum 15 MB ola bilər',
+          });
+          return;
+        }
+        const filename = `${crypto.randomUUID()}.${ext}`;
+        const dest = safeResolveInDir(UPLOADS_DIR, filename);
+        if (!dest) {
+          res.status(400).json({ error: 'Fayl adı etibarsızdır' });
+          return;
+        }
+        fs.writeFileSync(dest, buf);
+        res.json({
+          url: `/uploads/${filename}`,
+          mediaType: isVideo ? 'video' : 'image',
+        });
+      } catch (err) {
+        console.error('Upload error:', err);
+        res.status(500).json({ error: 'Fayl yüklənmədi' });
+      }
+    }
+  );
+
+  // JSON parser for API routes (large enough for base64 receipt PNG)
+  app.use('/api', express.json({ limit: '10mb' }));
+
+  // Public store data
+  app.get('/api/store', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getPublicStore());
+  });
+
+  // Public promo code validation
+  app.post('/api/promo/validate', (req, res) => {
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const subtotal = Number(req.body?.subtotal);
+    if (!rawCode) {
+      res.status(400).json({ error: 'Promo kodu daxil edin' });
+      return;
+    }
+    if (!Number.isFinite(subtotal) || subtotal < 0) {
+      res.status(400).json({ error: 'Məbləğ etibarsızdır' });
+      return;
+    }
+    const promo = store.promos.find((p) => p.active && p.code.toUpperCase() === rawCode);
+    if (!promo) {
+      res.status(404).json({ error: 'Promo kod tapılmadı və ya aktiv deyil' });
+      return;
+    }
+    if (promo.minOrderAmount !== null && subtotal < promo.minOrderAmount) {
+      res.status(400).json({
+        error: `Bu promo kod üçün minimum sifariş ${promo.minOrderAmount.toFixed(2)} ₼ olmalıdır`,
+      });
+      return;
+    }
+    if (promo.maxOrderAmount !== null && subtotal > promo.maxOrderAmount) {
+      res.status(400).json({
+        error: `Bu promo kod maksimum ${promo.maxOrderAmount.toFixed(2)} ₼ sifarişlərdə keçərlidir`,
+      });
+      return;
+    }
+
+    let discountAmount = 0;
+    if (promo.discountType === 'percent') {
+      discountAmount = subtotal * (promo.discountValue / 100);
+    } else {
+      discountAmount = promo.discountValue;
+    }
+    if (promo.maxDiscountAmount !== null && discountAmount > promo.maxDiscountAmount) {
+      discountAmount = promo.maxDiscountAmount;
+    }
+    discountAmount = Math.min(subtotal, Math.max(0, Number(discountAmount.toFixed(2))));
+    const finalTotal = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+
+    res.json({
+      code: promo.code,
+      discountType: promo.discountType,
+      discountValue: promo.discountValue,
+      discountAmount,
+      finalTotal,
+    });
+  });
+
+  // Public receipt PNG saving so WhatsApp message link opens the live image
+  app.post('/api/receipts', (req, res) => {
+    try {
+      const dataUrl = typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl : '';
+      const match = /^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+      if (!match) {
+        res.status(400).json({ error: 'Çek şəkli etibarsızdır' });
+        return;
+      }
+      const ext = match[1] === 'png' ? 'png' : 'jpg';
+      const buf = Buffer.from(match[2], 'base64');
+      if (buf.length === 0 || buf.length > 6 * 1024 * 1024) {
+        res.status(413).json({ error: 'Çek faylı çox böyükdür' });
+        return;
+      }
+      const id = `sz-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+      const filename = `${id}.${ext}`;
+      const dest = safeResolveInDir(RECEIPTS_DIR, filename);
+      if (!dest) {
+        res.status(400).json({ error: 'Fayl adı etibarsızdır' });
+        return;
+      }
+      fs.writeFileSync(dest, buf);
+
+      const configuredBase = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+      const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol;
+      const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host');
+      const origin =
+        configuredBase && configuredBase !== 'MY_APP_URL' && /^https?:\/\//i.test(configuredBase)
+          ? configuredBase
+          : host
+            ? `${proto}://${host}`
+            : '';
+
+      const relUrl = `/api/receipts/${filename}`;
+      res.json({
+        id,
+        url: relUrl,
+        absoluteUrl: origin ? `${origin}${relUrl}` : relUrl,
+      });
+    } catch (err) {
+      console.error('Receipt save error:', err);
+      res.status(500).json({ error: 'Çek saxlanılmadı' });
+    }
+  });
+
+  // Auth routes
+  app.post('/api/auth/login', (req, res) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const record = loginAttempts.get(ip);
+    if (record && record.resetAt > now && record.count >= 12) {
+      res.status(429).json({ error: 'Çox cəhd edildi, bir az sonra yenidən yoxlayın' });
+      return;
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!verifyPassword(password, store.adminPasswordHash)) {
+      if (!record || record.resetAt <= now) {
+        loginAttempts.set(ip, { count: 1, resetAt: now + 60_000 });
+      } else {
+        record.count += 1;
+      }
+      res.status(401).json({ error: 'Şifrə yanlışdır' });
+      return;
+    }
+
+    loginAttempts.delete(ip);
+    cleanupExpiredSessions();
+    const token = crypto.randomBytes(32).toString('hex');
+    activeSessions.set(token, now + SESSION_TTL_MS);
+    res.json({ token });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) activeSessions.delete(token);
+    res.json({ ok: true });
+  });
+
+  // Admin full data
+  app.get('/api/admin/data', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getAdminStore());
+  });
+
+  // Admin settings (profile photo, splash timing, password)
+  app.put('/api/admin/settings', requireAdmin, (req, res) => {
+    const body = req.body || {};
+    if (typeof body.profileImageUrl === 'string') {
+      const cleaned = sanitizeUrlOrPath(body.profileImageUrl);
+      if (cleaned) store.profileImageUrl = cleaned;
+    }
+    if (body.splashSettings) {
+      store.splashSettings = normalizeSplashSettings(body.splashSettings);
+    }
+    if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
+      const nextPass = body.newPassword.trim();
+      if (nextPass.length < 4) {
+        res.status(400).json({ error: 'Şifrə ən azı 4 simvol olmalıdır' });
+        return;
+      }
+      store.adminPasswordHash = hashPassword(nextPass);
+    }
+    saveStore(store);
+    res.json(getAdminStore());
+  });
+
+  // Admin products CRUD
+  app.post('/api/admin/products', requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
+    const category = typeof body.category === 'string' ? body.category.trim().slice(0, 60) || 'Digər' : 'Digər';
+    const price = Number(body.price);
+    const imageUrl = sanitizeUrlOrPath(body.imageUrl);
+    if (!name || !Number.isFinite(price) || price < 0) {
+      res.status(400).json({ error: 'Ad və düzgün qiymət daxil edin' });
+      return;
+    }
+    const discountType: Product['discountType'] =
+      body.discountType === 'percent' || body.discountType === 'fixed' ? body.discountType : 'none';
+    const rawDiscount = Number(body.discountValue);
+    const discountValue =
+      discountType === 'none' || !Number.isFinite(rawDiscount)
+        ? 0
+        : discountType === 'percent'
+          ? Math.min(100, Math.max(0, Number(rawDiscount.toFixed(2))))
+          : Math.max(0, Number(rawDiscount.toFixed(2)));
+    const ingredients =
+      typeof body.ingredients === 'string' ? body.ingredients.trim().slice(0, 500) : '';
+
+    const product: Product = {
+      id: `prod-${crypto.randomUUID().slice(0, 8)}`,
+      name,
+      category,
+      price: Number(price.toFixed(2)),
+      discountType,
+      discountValue,
+      ingredients,
+      imageUrl: imageUrl || DEFAULT_LOGO_URL,
+      addons: sanitizeAddons(body.addons),
+      createdAt: new Date().toISOString(),
+    };
+    store.products.unshift(product);
+    saveStore(store);
+    res.status(201).json(product);
+  });
+
+  app.put('/api/admin/products/:id', requireAdmin, (req, res) => {
+    const idx = store.products.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Məhsul tapılmadı' });
+      return;
+    }
+    const existing = store.products[idx];
+    const body = req.body || {};
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : existing.name;
+    const category =
+      typeof body.category === 'string' ? body.category.trim().slice(0, 60) || 'Digər' : existing.category;
+    const price = body.price !== undefined ? Number(body.price) : existing.price;
+    if (!name || !Number.isFinite(price) || price < 0) {
+      res.status(400).json({ error: 'Ad və düzgün qiymət daxil edin' });
+      return;
+    }
+    const discountType: Product['discountType'] =
+      body.discountType === 'percent' || body.discountType === 'fixed' || body.discountType === 'none'
+        ? body.discountType
+        : existing.discountType || 'none';
+    const rawDiscount = body.discountValue !== undefined ? Number(body.discountValue) : existing.discountValue || 0;
+    const discountValue =
+      discountType === 'none' || !Number.isFinite(rawDiscount)
+        ? 0
+        : discountType === 'percent'
+          ? Math.min(100, Math.max(0, Number(rawDiscount.toFixed(2))))
+          : Math.max(0, Number(rawDiscount.toFixed(2)));
+    const imageUrl =
+      body.imageUrl !== undefined ? sanitizeUrlOrPath(body.imageUrl) || existing.imageUrl : existing.imageUrl;
+    const ingredients =
+      body.ingredients !== undefined
+        ? typeof body.ingredients === 'string'
+          ? body.ingredients.trim().slice(0, 500)
+          : ''
+        : existing.ingredients || '';
+
+    const updated: Product = {
+      ...existing,
+      name,
+      category,
+      price: Number(price.toFixed(2)),
+      discountType,
+      discountValue,
+      ingredients,
+      imageUrl,
+      addons: body.addons !== undefined ? sanitizeAddons(body.addons) : existing.addons,
+    };
+    store.products[idx] = updated;
+    saveStore(store);
+    res.json(updated);
+  });
+
+  app.delete('/api/admin/products/:id', requireAdmin, (req, res) => {
+    const before = store.products.length;
+    store.products = store.products.filter((p) => p.id !== req.params.id);
+    if (store.products.length === before) {
+      res.status(404).json({ error: 'Məhsul tapılmadı' });
+      return;
+    }
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
+  // Admin banners CRUD
+  app.post('/api/admin/banners', requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const mediaType = body.mediaType === 'video' ? 'video' : 'image';
+    const mediaUrl = sanitizeUrlOrPath(body.mediaUrl);
+    if (!mediaUrl) {
+      res.status(400).json({ error: 'Banner media faylı tələb olunur' });
+      return;
+    }
+    const rawTrimStart = Number(body.trimStart);
+    const trimStart = Number.isFinite(rawTrimStart) ? Math.max(0, Number(rawTrimStart.toFixed(2))) : 0;
+    const rawTrimEnd = Number(body.trimEnd);
+    const rawDuration = Number(body.durationSeconds);
+
+    let durationSeconds = Number.isFinite(rawDuration)
+      ? Math.min(20, Math.max(1, Number(rawDuration.toFixed(1))))
+      : 6;
+    let trimEnd = Number.isFinite(rawTrimEnd)
+      ? Math.max(trimStart + 0.5, Number(rawTrimEnd.toFixed(2)))
+      : trimStart + durationSeconds;
+
+    if (mediaType === 'video') {
+      if (trimEnd - trimStart > 20) {
+        trimEnd = Number((trimStart + 20).toFixed(2));
+      }
+      durationSeconds = Math.min(20, Math.max(1, Number((trimEnd - trimStart).toFixed(1))));
+    } else {
+      trimEnd = durationSeconds;
+    }
+
+    const banner: BannerItem = {
+      id: `banner-${crypto.randomUUID().slice(0, 8)}`,
+      mediaType,
+      mediaUrl,
+      title: typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '',
+      durationSeconds,
+      trimStart,
+      trimEnd,
+      hotspots: sanitizeHotspots(body.hotspots),
+      order: store.banners.length,
+    };
+    store.banners.push(banner);
+    saveStore(store);
+    res.status(201).json(banner);
+  });
+
+  app.put('/api/admin/banners/reorder', requireAdmin, (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
+    const byId = new Map(store.banners.map((b) => [b.id, b]));
+    const reordered: BannerItem[] = [];
+    for (const id of ids) {
+      const found = byId.get(id);
+      if (found) {
+        reordered.push({ ...found, order: reordered.length });
+        byId.delete(id);
+      }
+    }
+    for (const leftover of byId.values()) {
+      reordered.push({ ...leftover, order: reordered.length });
+    }
+    store.banners = reordered;
+    saveStore(store);
+    res.json(store.banners);
+  });
+
+  app.put('/api/admin/banners/:id', requireAdmin, (req, res) => {
+    const idx = store.banners.findIndex((b) => b.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Banner tapılmadı' });
+      return;
+    }
+    const existing = store.banners[idx];
+    const body = req.body || {};
+    const mediaType = body.mediaType === 'video' || body.mediaType === 'image' ? body.mediaType : existing.mediaType;
+    const mediaUrl = body.mediaUrl !== undefined ? sanitizeUrlOrPath(body.mediaUrl) || existing.mediaUrl : existing.mediaUrl;
+    const trimStart =
+      body.trimStart !== undefined ? Math.max(0, Number(Number(body.trimStart).toFixed(2))) : existing.trimStart;
+    let durationSeconds =
+      body.durationSeconds !== undefined
+        ? Math.min(20, Math.max(1, Number(Number(body.durationSeconds).toFixed(1))))
+        : existing.durationSeconds;
+    let trimEnd =
+      body.trimEnd !== undefined ? Math.max(trimStart + 0.5, Number(Number(body.trimEnd).toFixed(2))) : existing.trimEnd;
+
+    if (mediaType === 'video') {
+      if (trimEnd - trimStart > 20) trimEnd = Number((trimStart + 20).toFixed(2));
+      durationSeconds = Math.min(20, Math.max(1, Number((trimEnd - trimStart).toFixed(1))));
+    } else {
+      trimEnd = durationSeconds;
+    }
+
+    const updated: BannerItem = {
+      ...existing,
+      mediaType,
+      mediaUrl,
+      title: body.title !== undefined ? String(body.title).trim().slice(0, 120) : existing.title,
+      durationSeconds,
+      trimStart,
+      trimEnd,
+      hotspots: body.hotspots !== undefined ? sanitizeHotspots(body.hotspots) : existing.hotspots,
+    };
+    store.banners[idx] = updated;
+    saveStore(store);
+    res.json(updated);
+  });
+
+  app.delete('/api/admin/banners/:id', requireAdmin, (req, res) => {
+    const before = store.banners.length;
+    store.banners = store.banners
+      .filter((b) => b.id !== req.params.id)
+      .map((b, i) => ({ ...b, order: i }));
+    if (store.banners.length === before) {
+      res.status(404).json({ error: 'Banner tapılmadı' });
+      return;
+    }
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
+  // Admin promo codes CRUD
+  app.post('/api/admin/promos', requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const code = typeof body.code === 'string' ? body.code.trim().toUpperCase().slice(0, 40) : '';
+    const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
+    const rawValue = Number(body.discountValue);
+    if (!code || !Number.isFinite(rawValue) || rawValue <= 0) {
+      res.status(400).json({ error: 'Promo kod və endirim dəyərini daxil edin' });
+      return;
+    }
+    if (store.promos.some((p) => p.code.toUpperCase() === code)) {
+      res.status(409).json({ error: 'Bu promo kod artıq mövcuddur' });
+      return;
+    }
+    const parseOptNum = (v: unknown): number | null => {
+      if (v === '' || v === null || v === undefined) return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Number(n.toFixed(2)) : null;
+    };
+    const promo: PromoCode = {
+      id: `promo-${crypto.randomUUID().slice(0, 8)}`,
+      code,
+      discountType,
+      discountValue:
+        discountType === 'percent' ? Math.min(100, Number(rawValue.toFixed(2))) : Number(rawValue.toFixed(2)),
+      minOrderAmount: parseOptNum(body.minOrderAmount),
+      maxOrderAmount: parseOptNum(body.maxOrderAmount),
+      maxDiscountAmount: parseOptNum(body.maxDiscountAmount),
+      active: body.active !== false,
+      createdAt: new Date().toISOString(),
+    };
+    store.promos.unshift(promo);
+    saveStore(store);
+    res.status(201).json(promo);
+  });
+
+  app.put('/api/admin/promos/:id', requireAdmin, (req, res) => {
+    const idx = store.promos.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Promo kod tapılmadı' });
+      return;
+    }
+    const existing = store.promos[idx];
+    const body = req.body || {};
+    const parseOptNum = (v: unknown, fallback: number | null): number | null => {
+      if (v === undefined) return fallback;
+      if (v === '' || v === null) return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Number(n.toFixed(2)) : fallback;
+    };
+    const code =
+      typeof body.code === 'string' && body.code.trim()
+        ? body.code.trim().toUpperCase().slice(0, 40)
+        : existing.code;
+    const discountType =
+      body.discountType === 'fixed' || body.discountType === 'percent'
+        ? body.discountType
+        : existing.discountType;
+    const rawVal = body.discountValue !== undefined ? Number(body.discountValue) : existing.discountValue;
+    const discountValue = Number.isFinite(rawVal) && rawVal > 0
+      ? discountType === 'percent'
+        ? Math.min(100, Number(rawVal.toFixed(2)))
+        : Number(rawVal.toFixed(2))
+      : existing.discountValue;
+
+    const updated: PromoCode = {
+      ...existing,
+      code,
+      discountType,
+      discountValue,
+      minOrderAmount: parseOptNum(body.minOrderAmount, existing.minOrderAmount),
+      maxOrderAmount: parseOptNum(body.maxOrderAmount, existing.maxOrderAmount),
+      maxDiscountAmount: parseOptNum(body.maxDiscountAmount, existing.maxDiscountAmount),
+      active: typeof body.active === 'boolean' ? body.active : existing.active,
+    };
+    store.promos[idx] = updated;
+    saveStore(store);
+    res.json(updated);
+  });
+
+  app.delete('/api/admin/promos/:id', requireAdmin, (req, res) => {
+    const before = store.promos.length;
+    store.promos = store.promos.filter((p) => p.id !== req.params.id);
+    if (store.promos.length === before) {
+      res.status(404).json({ error: 'Promo kod tapılmadı' });
+      return;
+    }
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
+  // Unknown API handler
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint tapılmadı' });
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(ROOT_DIR, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Sushizza server listening on http://localhost:${PORT}`);
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

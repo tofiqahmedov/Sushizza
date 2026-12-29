@@ -1,0 +1,6 @@
+{
+  "name": "Sushizza",
+  "description": "Sushizza — Suşi, Pizza və ləzzətli menyu sifarişi, banner vitrini, promo kod və WhatsApp çek sistemi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
