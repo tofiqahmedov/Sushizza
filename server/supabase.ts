@@ -289,13 +289,37 @@ export async function loadSupabaseStore(): Promise<SupabaseStoreSnapshot> {
         : [1.8, 2.5, 3.2, 4.0],
   };
 
+  const rawProfile = String(s.profile_image_url || '').trim();
+  const rawWhatsapp = String(s.whatsapp_number || '').trim();
+  const migratedProfile =
+    !rawProfile ||
+    rawProfile === '/assets/aistudio/image_9ed962ab.png' ||
+    rawProfile === '/assets/aistudio/image_2d43f399.png'
+      ? '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'
+      : rawProfile;
+  const migratedWhatsapp =
+    !rawWhatsapp || rawWhatsapp === '994603909696'
+      ? '994606655555'
+      : rawWhatsapp;
+  const migratedBanners = (bannersRes.data || []).map((r) => {
+    const mapped = mapBannerRow(r as Record<string, unknown>);
+    if (mapped.mediaUrl === '/src/assets/images/hero_sushizza_combo_1798557422621.jpg') {
+      return {
+        ...mapped,
+        mediaUrl: '/src/assets/images/kassap_doner_banner_1798565035501.jpg',
+        title: 'Kassap Döner — Əsl Dad',
+      };
+    }
+    return mapped;
+  });
+
   return {
     adminPasswordHash: String(s.admin_password_hash || ''),
-    profileImageUrl: String(s.profile_image_url || '/assets/aistudio/image_9ed962ab.png'),
-    whatsappNumber: String(s.whatsapp_number || '994603909696'),
+    profileImageUrl: migratedProfile,
+    whatsappNumber: migratedWhatsapp,
     splashSettings,
     products: (productsRes.data || []).map((r) => mapProductRow(r as Record<string, unknown>)),
-    banners: (bannersRes.data || []).map((r) => mapBannerRow(r as Record<string, unknown>)),
+    banners: migratedBanners,
     promos: (promosRes.data || []).map((r) => mapPromoRow(r as Record<string, unknown>)),
   };
 }
@@ -303,6 +327,7 @@ export async function loadSupabaseStore(): Promise<SupabaseStoreSnapshot> {
 export async function dbUpdateSettings(patch: {
   adminPasswordHash?: string;
   profileImageUrl?: string;
+  whatsappNumber?: string;
   splashSettings?: SplashSettings;
 }): Promise<void> {
   const supabase = getClient();
@@ -311,6 +336,7 @@ export async function dbUpdateSettings(patch: {
   };
   if (patch.adminPasswordHash !== undefined) updateObj.admin_password_hash = patch.adminPasswordHash;
   if (patch.profileImageUrl !== undefined) updateObj.profile_image_url = patch.profileImageUrl;
+  if (patch.whatsappNumber !== undefined) updateObj.whatsapp_number = patch.whatsappNumber;
   if (patch.splashSettings !== undefined) updateObj.splash_settings = patch.splashSettings;
 
   const { error } = await supabase.from('store_settings').update(updateObj).eq('id', 1);

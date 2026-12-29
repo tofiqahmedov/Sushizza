@@ -27,6 +27,7 @@ import { uploadReceiptImage, validatePromoCode } from '../lib/api.ts';
 import {
   buildWhatsAppOrderMessage,
   dataUrlToFile,
+  formatPhoneAz,
   generateReceiptPng,
 } from '../lib/receipt.ts';
 
@@ -141,7 +142,7 @@ export function CartDrawer({
     if (items.length === 0) return;
     onSetBusyLabel('Çek hazırlanır...');
     try {
-      const num = `#SZ-${Math.floor(1000 + Math.random() * 9000)}`;
+      const num = `#KD-${Math.floor(1000 + Math.random() * 9000)}`;
       const now = new Date();
       const input = {
         orderNumber: num,
@@ -182,7 +183,7 @@ export function CartDrawer({
     if (!receiptDataUrl) return;
     const link = document.createElement('a');
     link.href = receiptDataUrl;
-    link.download = `sushizza-cek-${orderNumber.replace('#', '')}.png`;
+    link.download = `kassap-doner-cek-${orderNumber.replace('#', '')}.png`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -192,13 +193,13 @@ export function CartDrawer({
     setShareHint('');
     const file = dataUrlToFile(
       receiptDataUrl,
-      `sushizza-cek-${orderNumber.replace('#', '')}.png`
+      `kassap-doner-cek-${orderNumber.replace('#', '')}.png`
     );
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
         await navigator.share({
           files: [file],
-          title: `Sushizza Çek ${orderNumber}`,
+          title: `Kassap Döner Çek ${orderNumber}`,
         });
         return;
       } catch {
@@ -233,7 +234,7 @@ export function CartDrawer({
   const handleCopyImage = async () => {
     const file = dataUrlToFile(
       receiptDataUrl,
-      `sushizza-cek-${orderNumber.replace('#', '')}.png`
+      `kassap-doner-cek-${orderNumber.replace('#', '')}.png`
     );
     if (!file || !navigator.clipboard || !('ClipboardItem' in window)) {
       handleDownloadReceipt();
@@ -274,7 +275,7 @@ export function CartDrawer({
                 <ArrowLeft className="h-5 w-5" />
               </button>
             ) : (
-              <ShoppingBag className="h-5 w-5 text-[#DC1414]" />
+              <ShoppingBag className="h-5 w-5 text-[#C99200]" />
             )}
             <h2 className="font-display text-lg font-bold text-neutral-900">
               {step === 'checkout' ? 'Sifarişi göndər' : 'Səbət'}
@@ -341,13 +342,13 @@ export function CartDrawer({
                                 type="button"
                                 onClick={() => onRemoveItem(item.cartItemId)}
                                 aria-label="Sil"
-                                className="text-neutral-400 transition-colors hover:text-[#DC1414]"
+                                className="text-neutral-400 transition-colors hover:text-[#B45309]"
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
                             </div>
                             {addonNames ? (
-                              <p className="mt-0.5 text-xs text-[#B31212] leading-snug">
+                              <p className="mt-0.5 text-xs text-[#8A5E00] leading-snug">
                                 + {addonNames}
                               </p>
                             ) : null}
@@ -389,7 +390,7 @@ export function CartDrawer({
                       htmlFor="promo-code-input"
                       className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700"
                     >
-                      <Ticket className="h-3.5 w-3.5 text-[#DC1414]" />
+                      <Ticket className="h-3.5 w-3.5 text-[#C99200]" />
                       Promo kod
                     </label>
                     <div className="mt-2 flex gap-2">
@@ -398,8 +399,8 @@ export function CartDrawer({
                         type="text"
                         value={promoInput}
                         onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                        placeholder="Məs: SUSHIZZA10"
-                        className="h-10 flex-1 rounded-xl border border-neutral-200 px-3 text-sm uppercase text-neutral-900 outline-none transition-colors focus:border-[#DC1414]"
+                        placeholder="Promo kod daxil edin"
+                        className="h-10 flex-1 rounded-xl border border-neutral-200 px-3 text-sm uppercase text-neutral-900 outline-none transition-colors focus:border-[#F5B800]"
                       />
                       <button
                         type="button"
@@ -411,11 +412,11 @@ export function CartDrawer({
                       </button>
                     </div>
                     {promoError ? (
-                      <p className="mt-1.5 text-xs font-medium text-[#DC1414]">{promoError}</p>
+                      <p className="mt-1.5 text-xs font-medium text-[#B45309]">{promoError}</p>
                     ) : null}
                     {appliedPromo ? (
-                      <div className="mt-2 flex items-center justify-between rounded-lg bg-[#FFF2F2] px-3 py-2 text-xs">
-                        <span className="font-semibold text-[#B31212]">
+                      <div className="mt-2 flex items-center justify-between rounded-lg bg-[#FFFBEB] px-3 py-2 text-xs ring-1 ring-[#FDE68A]">
+                        <span className="font-semibold text-[#8A5E00]">
                           {appliedPromo.code} tətbiq edildi (-{formatAZN(appliedPromo.discountAmount)})
                         </span>
                         <button
@@ -442,28 +443,28 @@ export function CartDrawer({
                       value={customer.name}
                       onChange={(e) => setCustomer((c) => ({ ...c, name: e.target.value }))}
                       placeholder="Adınız"
-                      className="h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
                     <input
                       type="tel"
                       value={customer.phone}
                       onChange={(e) => setCustomer((c) => ({ ...c, phone: e.target.value }))}
                       placeholder="Əlaqə nömrəsi"
-                      className="h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
                     <input
                       type="text"
                       value={customer.address}
                       onChange={(e) => setCustomer((c) => ({ ...c, address: e.target.value }))}
                       placeholder="Ünvan"
-                      className="h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
                     <textarea
                       rows={2}
                       value={customer.note}
                       onChange={(e) => setCustomer((c) => ({ ...c, note: e.target.value }))}
                       placeholder="Sifariş haqqında qeyd"
-                      className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-[#DC1414]"
+                      className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-[#F5B800]"
                     />
                   </div>
                 </div>
@@ -481,7 +482,7 @@ export function CartDrawer({
                     </span>
                   </div>
                   {productSavings > 0 ? (
-                    <div className="flex justify-between text-[#DC1414]">
+                    <div className="flex justify-between text-[#8A5E00]">
                       <span>Məhsul endirimi</span>
                       <span className="tabular-nums font-medium">
                         -{formatAZN(productSavings)}
@@ -489,7 +490,7 @@ export function CartDrawer({
                     </div>
                   ) : null}
                   {appliedPromo ? (
-                    <div className="flex justify-between text-[#DC1414]">
+                    <div className="flex justify-between text-[#8A5E00]">
                       <span>Promo kod ({appliedPromo.code})</span>
                       <span className="tabular-nums font-medium">
                         -{formatAZN(appliedPromo.discountAmount)}
@@ -498,7 +499,7 @@ export function CartDrawer({
                   ) : null}
                   <div className="flex justify-between border-t border-neutral-100 pt-2 text-base font-bold text-neutral-900">
                     <span>Yekun</span>
-                    <span className="font-display tabular-nums text-[#DC1414]">
+                    <span className="font-display tabular-nums text-[#8A5E00]">
                       {formatAZN(finalTotal)}
                     </span>
                   </div>
@@ -507,7 +508,7 @@ export function CartDrawer({
                 <button
                   type="button"
                   onClick={handlePrepareOrder}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#DC1414] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#B81010]"
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#F5B800] px-5 text-sm font-bold text-[#161618] transition-colors hover:bg-[#DFA600]"
                 >
                   <MessageCircle className="h-4 w-4" />
                   <span>Sifariş et</span>
@@ -523,7 +524,7 @@ export function CartDrawer({
                 Çekiniz hazırdır ({orderNumber})
               </p>
               <p className="mt-0.5 text-xs text-neutral-500">
-                Sifarişi WhatsApp-da +994 60 390 96 96 nömrəsinə iki yolla göndərə bilərsiniz.
+                Sifarişi WhatsApp-da {formatPhoneAz(whatsappNumber)} nömrəsinə iki yolla göndərə bilərsiniz.
               </p>
             </div>
 
@@ -532,7 +533,7 @@ export function CartDrawer({
               <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50 shadow-sm">
                 <img
                   src={receiptDataUrl}
-                  alt={`Sushizza çek ${orderNumber}`}
+                  alt={`Kassap Döner çek ${orderNumber}`}
                   className="w-full h-auto"
                 />
               </div>
@@ -569,7 +570,7 @@ export function CartDrawer({
                 href={waMessageHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#DC1414] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#B81010]"
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#F5B800] px-4 text-sm font-bold text-[#161618] transition-colors hover:bg-[#DFA600]"
               >
                 <MessageCircle className="h-4 w-4" />
                 <span>WhatsApp ilə göndər (mesaj + link)</span>
@@ -580,7 +581,7 @@ export function CartDrawer({
                   href={receiptLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block text-center text-xs font-medium text-[#B31212] hover:underline"
+                  className="block text-center text-xs font-semibold text-[#8A5E00] hover:underline"
                 >
                   Çek linkini ayrıca aç
                 </a>
@@ -631,10 +632,10 @@ export function CartDrawer({
                 href={waDirectHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex h-9 items-center justify-center gap-1.5 text-xs font-semibold text-[#DC1414] hover:underline"
+                className="flex h-9 items-center justify-center gap-1.5 text-xs font-semibold text-[#8A5E00] hover:underline"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                <span>WhatsApp çatını aç (+994 60 390 96 96)</span>
+                <span>WhatsApp çatını aç ({formatPhoneAz(whatsappNumber)})</span>
               </a>
               {shareHint ? (
                 <p className="text-center text-xs text-neutral-600">{shareHint}</p>

@@ -1,12 +1,12 @@
--- Sushizza — Supabase PostgreSQL Schema & Storage Bucket
+-- Kassap Döner — Supabase PostgreSQL Schema & Storage Bucket
 -- Bu skripti Supabase Dashboard → SQL Editor bölməsinə yapışdırıb "Run" basın.
 
 -- 1. Store settings (singleton row id = 1)
 create table if not exists public.store_settings (
   id integer primary key check (id = 1),
   admin_password_hash text not null,
-  profile_image_url text not null default '/assets/aistudio/image_9ed962ab.png',
-  whatsapp_number text not null default '994603909696',
+  profile_image_url text not null default '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg',
+  whatsapp_number text not null default '994606655555',
   splash_settings jsonb not null default '{"mode":"fixed","fixedSeconds":2.8,"randomSeconds":[1.8,2.5,3.2,4.0]}'::jsonb,
   updated_at timestamptz not null default now()
 );
@@ -20,7 +20,7 @@ create table if not exists public.products (
   discount_type text not null default 'none' check (discount_type in ('none', 'percent', 'fixed')),
   discount_value numeric(10, 2) not null default 0 check (discount_value >= 0),
   ingredients text not null default '',
-  image_url text not null default '/assets/aistudio/image_9ed962ab.png',
+  image_url text not null default '',
   addons jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -64,7 +64,7 @@ alter table public.products enable row level security;
 alter table public.banners enable row level security;
 alter table public.promos enable row level security;
 
--- 5. Public Storage Bucket for product images, banner images/videos, avatars, and receipt PNGs
+-- 5. Public Storage Bucket (keep bucket id compatible with existing uploads)
 insert into storage.buckets (id, name, public)
 values ('sushizza-media', 'sushizza-media', true)
 on conflict (id) do update set public = true;

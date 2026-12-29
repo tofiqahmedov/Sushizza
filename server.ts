@@ -37,8 +37,28 @@ const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const RECEIPTS_DIR = path.resolve(DATA_DIR, 'receipts');
 const STORE_FILE = path.resolve(DATA_DIR, 'store.json');
 
-const WHATSAPP_NUMBER = '994603909696';
-const DEFAULT_LOGO_URL = '/assets/aistudio/image_9ed962ab.png';
+const WHATSAPP_NUMBER = '994606655555';
+const DEFAULT_LOGO_URL = '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg';
+const DEFAULT_BANNER_URL = '/src/assets/images/kassap_doner_banner_1798565035501.jpg';
+const LEGACY_BANNER_URL = '/src/assets/images/hero_sushizza_combo_1798557422621.jpg';
+const LEGACY_LOGO_URLS = new Set([
+  '/assets/aistudio/image_9ed962ab.png',
+  '/assets/aistudio/image_2d43f399.png',
+]);
+
+function normalizeWhatsappNumber(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let digits = raw.replace(/\D/g, '');
+  if (!digits) return null;
+  // Convert local Azerbaijan formats like 0606655555 or 606655555 to 994606655555
+  if (digits.length === 10 && digits.startsWith('0')) {
+    digits = `994${digits.slice(1)}`;
+  } else if (digits.length === 9) {
+    digits = `994${digits}`;
+  }
+  if (digits.length < 8 || digits.length > 15) return null;
+  return digits;
+}
 
 for (const dir of [DATA_DIR, UPLOADS_DIR, RECEIPTS_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
@@ -85,8 +105,8 @@ function createInitialStore(): PersistedStore {
       {
         id: 'banner-hero-1',
         mediaType: 'image',
-        mediaUrl: '/src/assets/images/hero_sushizza_combo_1798557422621.jpg',
-        title: 'Suşi və Pizza bir arada',
+        mediaUrl: DEFAULT_BANNER_URL,
+        title: 'Kassap Döner — Əsl Dad',
         durationSeconds: 7,
         trimStart: 0,
         trimEnd: 7,
@@ -183,15 +203,29 @@ function loadStore(): PersistedStore {
       const raw = fs.readFileSync(STORE_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<PersistedStore>;
       if (parsed && typeof parsed.adminPasswordHash === 'string') {
+        const rawProf =
+          typeof parsed.profileImageUrl === 'string' && parsed.profileImageUrl
+            ? parsed.profileImageUrl
+            : DEFAULT_LOGO_URL;
+        const migratedProf = LEGACY_LOGO_URLS.has(rawProf) ? DEFAULT_LOGO_URL : rawProf;
+        const rawWa =
+          typeof parsed.whatsappNumber === 'string' && parsed.whatsappNumber
+            ? parsed.whatsappNumber
+            : WHATSAPP_NUMBER;
+        const migratedWa = rawWa === '994603909696' ? WHATSAPP_NUMBER : rawWa;
+        const migratedBanners = Array.isArray(parsed.banners)
+          ? parsed.banners.map((b) =>
+              b.mediaUrl === LEGACY_BANNER_URL
+                ? { ...b, mediaUrl: DEFAULT_BANNER_URL, title: 'Kassap Döner — Əsl Dad' }
+                : b
+            )
+          : [];
         return {
           adminPasswordHash: parsed.adminPasswordHash,
-          profileImageUrl:
-            typeof parsed.profileImageUrl === 'string' && parsed.profileImageUrl
-              ? parsed.profileImageUrl
-              : DEFAULT_LOGO_URL,
-          whatsappNumber: WHATSAPP_NUMBER,
+          profileImageUrl: migratedProf,
+          whatsappNumber: migratedWa,
           splashSettings: normalizeSplashSettings(parsed.splashSettings),
-          banners: Array.isArray(parsed.banners) ? parsed.banners : [],
+          banners: migratedBanners,
           products: Array.isArray(parsed.products) ? parsed.products : [],
           promos: Array.isArray(parsed.promos) ? parsed.promos : [],
         };
@@ -920,15 +954,24 @@ export function createApiApp() {
     res.json(getAdminStore());
   });
 
-  // Admin settings (profile photo, splash timing, password)
+  // Admin settings (profile photo, WhatsApp number, splash timing, password)
   app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     const body = req.body || {};
     let nextPasswordHash: string | undefined;
     let nextProfileUrl: string | undefined;
+    let nextWhatsappNumber: string | undefined;
     let nextSplash: SplashSettings | undefined;
     if (typeof body.profileImageUrl === 'string') {
       const cleaned = sanitizeUrlOrPath(body.profileImageUrl);
       if (cleaned) nextProfileUrl = cleaned;
+    }
+    if (body.whatsappNumber !== undefined) {
+      const cleanedPhone = normalizeWhatsappNumber(body.whatsappNumber);
+      if (!cleanedPhone) {
+        res.status(400).json({ error: 'Düzgün WhatsApp nömrəsi daxil edin (məs: 60-665-55-55)' });
+        return;
+      }
+      nextWhatsappNumber = cleanedPhone;
     }
     if (body.splashSettings) {
       nextSplash = normalizeSplashSettings(body.splashSettings);
@@ -946,10 +989,12 @@ export function createApiApp() {
         await dbUpdateSettings({
           adminPasswordHash: nextPasswordHash,
           profileImageUrl: nextProfileUrl,
+          whatsappNumber: nextWhatsappNumber,
           splashSettings: nextSplash,
         });
       }
       if (nextProfileUrl) store.profileImageUrl = nextProfileUrl;
+      if (nextWhatsappNumber) store.whatsappNumber = nextWhatsappNumber;
       if (nextSplash) store.splashSettings = nextSplash;
       if (nextPasswordHash) store.adminPasswordHash = nextPasswordHash;
       if (!usingSupabase) saveStore(store);
@@ -1382,7 +1427,7 @@ async function bootstrap() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Sushizza server listening on http://localhost:${PORT}`);
+    console.log(`Kassap Döner server listening on http://localhost:${PORT}`);
   });
 }
 

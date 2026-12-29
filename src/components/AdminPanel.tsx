@@ -31,6 +31,7 @@ import {
   uploadMediaFile,
 } from '../lib/api.ts';
 import { extractDroppedImageUrls, isImageFile } from '../lib/imageUpload.ts';
+import { formatPhoneAz } from '../lib/receipt.ts';
 import { BannerEditor } from './BannerEditor.tsx';
 import { SushizzaPlaceholder } from './SushizzaPlaceholder.tsx';
 
@@ -45,7 +46,7 @@ interface AdminPanelProps {
 
 type AdminTab = 'products' | 'banners' | 'promos' | 'settings';
 
-const CATEGORY_PRESETS = ['Suşi', 'Pizza', 'Roll', 'Set', 'Dönər', 'İçkilər', 'Souslar'];
+const CATEGORY_PRESETS = ['Dönər', 'Dürüm', 'İçkilər', 'Souslar', 'Set', 'Suşi', 'Pizza'];
 
 export function AdminPanel({
   token,
@@ -60,7 +61,7 @@ export function AdminPanel({
   // --- Product Form State ---
   const [editingProdId, setEditingProdId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
-  const [prodCategory, setProdCategory] = useState('Suşi');
+  const [prodCategory, setProdCategory] = useState('Dönər');
   const [prodPrice, setProdPrice] = useState('');
   const [prodDiscountType, setProdDiscountType] = useState<'none' | 'percent' | 'fixed'>('none');
   const [prodDiscountValue, setProdDiscountValue] = useState('');
@@ -84,6 +85,9 @@ export function AdminPanel({
 
   // --- Settings State ---
   const [profileImg, setProfileImg] = useState(data.profileImageUrl);
+  const [whatsappInput, setWhatsappInput] = useState(() =>
+    data.whatsappNumber ? formatPhoneAz(data.whatsappNumber) : '+994 60 665 55 55'
+  );
   const [splashMode, setSplashMode] = useState<SplashSettings['mode']>(data.splashSettings.mode);
   const [fixedSeconds, setFixedSeconds] = useState(String(data.splashSettings.fixedSeconds));
   const [randomSeconds, setRandomSeconds] = useState<string[]>(
@@ -99,7 +103,7 @@ export function AdminPanel({
   const resetProductForm = () => {
     setEditingProdId(null);
     setProdName('');
-    setProdCategory('Suşi');
+    setProdCategory('Dönər');
     setProdPrice('');
     setProdDiscountType('none');
     setProdDiscountValue('');
@@ -344,6 +348,14 @@ export function AdminPanel({
 
   const handleSaveSettings = async () => {
     setSettingsMsg(null);
+    const phoneDigits = whatsappInput.replace(/\D/g, '');
+    if (phoneDigits.length < 9 || phoneDigits.length > 15) {
+      setSettingsMsg({
+        type: 'err',
+        text: 'Düzgün WhatsApp nömrəsi daxil edin (məs: 60-665-55-55)',
+      });
+      return;
+    }
     if (newPassword && newPassword !== confirmPassword) {
       setSettingsMsg({ type: 'err', text: 'Yeni şifrələr uyğun gəlmir' });
       return;
@@ -365,11 +377,15 @@ export function AdminPanel({
 
     onSetBusyLabel('Ayarlar yadda saxlanılır...');
     try {
-      await updateAdminSettings(token, {
+      const saved = await updateAdminSettings(token, {
         profileImageUrl: profileImg,
+        whatsappNumber: whatsappInput.trim(),
         splashSettings,
         ...(newPassword.trim() ? { newPassword: newPassword.trim() } : {}),
       });
+      if (saved.whatsappNumber) {
+        setWhatsappInput(formatPhoneAz(saved.whatsappNumber));
+      }
       await onRefresh();
       setNewPassword('');
       setConfirmPassword('');
@@ -400,9 +416,14 @@ export function AdminPanel({
         <div className="flex items-center justify-between border-b border-neutral-200 bg-white px-5 py-4">
           <div className="flex items-center gap-3">
             <img
-              src={profileImg || '/assets/aistudio/image_9ed962ab.png'}
+              src={profileImg || '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'}
               alt="Profil"
-              className="h-9 w-9 rounded-full object-cover ring-2 ring-[#DC1414]/20"
+              referrerPolicy="no-referrer"
+              className={`h-9 w-9 rounded-full bg-white ring-2 ring-[#F5B800]/60 ${
+                !profileImg || profileImg === '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'
+                  ? 'object-contain p-0.5'
+                  : 'object-cover'
+              }`}
             />
             <h2 className="font-display text-lg font-bold text-neutral-900">
               Profil Paneli
@@ -445,7 +466,7 @@ export function AdminPanel({
               onClick={() => setTab(item.id)}
               className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
                 tab === item.id
-                  ? 'bg-[#DC1414] text-white'
+                  ? 'bg-[#F5B800] text-[#161618]'
                   : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900'
               }`}
             >
@@ -497,8 +518,8 @@ export function AdminPanel({
                       onClick={() => prodFileInputRef.current?.click()}
                       className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition-colors sm:flex-row sm:gap-4 sm:text-left ${
                         prodDragging
-                          ? 'border-[#DC1414] bg-[#FFF2F2]'
-                          : 'border-neutral-300 bg-neutral-50 hover:border-[#DC1414]/60'
+                          ? 'border-[#F5B800] bg-[#FFFBEB]'
+                          : 'border-neutral-300 bg-neutral-50 hover:border-[#F5B800]/70'
                       }`}
                     >
                       <input
@@ -513,7 +534,7 @@ export function AdminPanel({
                           e.target.value = '';
                         }}
                       />
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-[#DC1414] shadow-sm">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-[#8A5E00] shadow-sm">
                         <Upload className="h-5 w-5" />
                       </div>
                       <div>
@@ -521,7 +542,7 @@ export function AdminPanel({
                           Şəkil seçin və ya sürükləyib bura buraxın (max 5)
                         </p>
                         <p className="mt-0.5 text-xs text-neutral-500">
-                          Kompüterdən və ya brauzerdən sürükləmək mümkündür · Şəkil olmasa Sushizza yazısı görünəcək
+                          Kompüterdən və ya brauzerdən sürükləmək mümkündür · Şəkil olmasa Kassap Döner yazısı görünəcək
                         </p>
                       </div>
                     </div>
@@ -541,7 +562,7 @@ export function AdminPanel({
                             className="aspect-[4/3] w-full object-cover"
                           />
                           {idx === 0 ? (
-                            <span className="absolute left-1.5 top-1.5 rounded bg-[#DC1414] px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
+                            <span className="absolute left-1.5 top-1.5 rounded bg-[#F5B800] px-1.5 py-0.5 text-[10px] font-bold text-[#161618] shadow">
                               Əsas
                             </span>
                           ) : null}
@@ -549,7 +570,7 @@ export function AdminPanel({
                             type="button"
                             onClick={() => removeProductImage(idx)}
                             aria-label="Şəkli sil"
-                            className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-[#DC1414]"
+                            className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-[#F5B800] hover:text-[#161618]"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -591,8 +612,8 @@ export function AdminPanel({
                       type="text"
                       value={prodName}
                       onChange={(e) => setProdName(e.target.value)}
-                      placeholder="Məs: Philadelphia Roll"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      placeholder="Məs: Lavaş Dönər"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -601,13 +622,13 @@ export function AdminPanel({
                     </label>
                     <input
                       type="text"
-                      list="sushizza-categories"
+                      list="kassap-categories"
                       value={prodCategory}
                       onChange={(e) => setProdCategory(e.target.value)}
-                      placeholder="Məs: Suşi, Pizza, Dönər"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      placeholder="Məs: Dönər, Dürüm, İçkilər"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
-                    <datalist id="sushizza-categories">
+                    <datalist id="kassap-categories">
                       {CATEGORY_PRESETS.map((c) => (
                         <option key={c} value={c} />
                       ))}
@@ -627,7 +648,7 @@ export function AdminPanel({
                       value={prodPrice}
                       onChange={(e) => setProdPrice(e.target.value)}
                       placeholder="0.00"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -643,7 +664,7 @@ export function AdminPanel({
                             : 'none'
                         )
                       }
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-[#F5B800]"
                     >
                       <option value="none">Endirim yoxdur</option>
                       <option value="percent">Faizlə (%)</option>
@@ -662,7 +683,7 @@ export function AdminPanel({
                       value={prodDiscountValue}
                       onChange={(e) => setProdDiscountValue(e.target.value)}
                       placeholder={prodDiscountType === 'percent' ? '15' : '2.00'}
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414] disabled:bg-neutral-100"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800] disabled:bg-neutral-100"
                     />
                   </div>
                 </div>
@@ -675,8 +696,8 @@ export function AdminPanel({
                     rows={2}
                     value={prodIngredients}
                     onChange={(e) => setProdIngredients(e.target.value)}
-                    placeholder="Məs: Qızılbalıq, krem pendir, avokado, xiyar..."
-                    className="mt-1 w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-[#DC1414]"
+                    placeholder="Məs: Toyuq əti, lavaş, sarımsaqlı sous, xiyar, pomidor..."
+                    className="mt-1 w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-[#F5B800]"
                   />
                 </div>
 
@@ -691,7 +712,7 @@ export function AdminPanel({
                       value={newAddonName}
                       onChange={(e) => setNewAddonName(e.target.value)}
                       placeholder="Əlavə adı (məs: Acılı)"
-                      className="h-9 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-[#DC1414]"
+                      className="h-9 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-[#F5B800]"
                     />
                     <input
                       type="number"
@@ -700,7 +721,7 @@ export function AdminPanel({
                       value={newAddonPrice}
                       onChange={(e) => setNewAddonPrice(e.target.value)}
                       placeholder="Qiymət (₼)"
-                      className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-[#DC1414] sm:w-28"
+                      className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-[#F5B800] sm:w-28"
                     />
                     <button
                       type="button"
@@ -728,7 +749,7 @@ export function AdminPanel({
                               onClick={() =>
                                 setProdAddons((prev) => prev.filter((item) => item.id !== a.id))
                               }
-                              className="text-neutral-400 hover:text-[#DC1414]"
+                              className="text-neutral-400 hover:text-[#B45309]"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -742,7 +763,7 @@ export function AdminPanel({
                 {prodMsg ? (
                   <p
                     className={`text-xs font-medium ${
-                      prodMsg.type === 'ok' ? 'text-emerald-700' : 'text-[#DC1414]'
+                      prodMsg.type === 'ok' ? 'text-emerald-700' : 'text-[#B45309]'
                     }`}
                   >
                     {prodMsg.text}
@@ -752,7 +773,7 @@ export function AdminPanel({
                 <button
                   type="button"
                   onClick={() => void handleSaveProduct()}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#DC1414] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#B81010]"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#F5B800] px-4 text-sm font-semibold text-[#161618] transition-colors hover:bg-[#DFA600]"
                 >
                   {editingProdId ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                   <span>{editingProdId ? 'Məhsulu yenilə' : 'Məhsulu əlavə et'}</span>
@@ -793,7 +814,7 @@ export function AdminPanel({
                           <p className="text-xs text-neutral-500">
                             {p.category}
                             <span className="mx-1.5" aria-hidden="true">·</span>
-                            <span className="font-semibold tabular-nums text-[#DC1414]">
+                            <span className="font-semibold tabular-nums text-[#8A5E00]">
                               {formatAZN(finalP)}
                             </span>
                             {hasDisc ? (
@@ -820,7 +841,7 @@ export function AdminPanel({
                             type="button"
                             onClick={() => void handleDeleteProduct(p.id)}
                             aria-label="Sil"
-                            className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-[#FFF2F2] hover:text-[#DC1414]"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-[#FFFBEB] hover:text-[#B45309]"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -857,8 +878,8 @@ export function AdminPanel({
                       type="text"
                       value={promoCode}
                       onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                      placeholder="Məs: YENİİL20"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm uppercase outline-none focus:border-[#DC1414]"
+                      placeholder="Məs: KASSAP10"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm uppercase outline-none focus:border-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -870,7 +891,7 @@ export function AdminPanel({
                       onChange={(e) =>
                         setPromoType(e.target.value === 'fixed' ? 'fixed' : 'percent')
                       }
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-[#F5B800]"
                     >
                       <option value="percent">Faiz (%)</option>
                       <option value="fixed">Məbləğ (₼)</option>
@@ -887,7 +908,7 @@ export function AdminPanel({
                       value={promoValue}
                       onChange={(e) => setPromoValue(e.target.value)}
                       placeholder="10"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                     />
                   </div>
                 </div>
@@ -904,7 +925,7 @@ export function AdminPanel({
                       value={promoMin}
                       onChange={(e) => setPromoMin(e.target.value)}
                       placeholder="Limitsiz"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -918,7 +939,7 @@ export function AdminPanel({
                       value={promoMax}
                       onChange={(e) => setPromoMax(e.target.value)}
                       placeholder="Limitsiz"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -932,7 +953,7 @@ export function AdminPanel({
                       value={promoMaxDiscount}
                       onChange={(e) => setPromoMaxDiscount(e.target.value)}
                       placeholder="Limitsiz"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                     />
                   </div>
                 </div>
@@ -940,7 +961,7 @@ export function AdminPanel({
                 {promoMsg ? (
                   <p
                     className={`text-xs font-medium ${
-                      promoMsg.type === 'ok' ? 'text-emerald-700' : 'text-[#DC1414]'
+                      promoMsg.type === 'ok' ? 'text-emerald-700' : 'text-[#B45309]'
                     }`}
                   >
                     {promoMsg.text}
@@ -950,7 +971,7 @@ export function AdminPanel({
                 <button
                   type="button"
                   onClick={() => void handleCreatePromo()}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#DC1414] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#B81010]"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#F5B800] px-4 text-sm font-semibold text-[#161618] transition-colors hover:bg-[#DFA600]"
                 >
                   <Plus className="h-4 w-4" />
                   <span>Promo kodu əlavə et</span>
@@ -976,7 +997,7 @@ export function AdminPanel({
                           <p className="text-sm font-bold text-neutral-900">
                             {p.code}
                             <span className="mx-2 text-neutral-300" aria-hidden="true">·</span>
-                            <span className="text-[#DC1414]">
+                            <span className="text-[#8A5E00]">
                               {p.discountType === 'percent'
                                 ? `${p.discountValue}%`
                                 : formatAZN(p.discountValue)}
@@ -1006,7 +1027,7 @@ export function AdminPanel({
                             type="button"
                             onClick={() => void handleDeletePromo(p.id)}
                             aria-label="Sil"
-                            className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-[#FFF2F2] hover:text-[#DC1414]"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-[#FFFBEB] hover:text-[#B45309]"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1049,8 +1070,8 @@ export function AdminPanel({
                   onClick={() => profileFileInputRef.current?.click()}
                   className={`flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed p-4 transition-colors ${
                     profileDragging
-                      ? 'border-[#DC1414] bg-[#FFF2F2]'
-                      : 'border-neutral-300 bg-neutral-50 hover:border-[#DC1414]/60'
+                      ? 'border-[#F5B800] bg-[#FFFBEB]'
+                      : 'border-neutral-300 bg-neutral-50 hover:border-[#F5B800]/70'
                   }`}
                 >
                   <input
@@ -1065,10 +1086,14 @@ export function AdminPanel({
                     }}
                   />
                   <img
-                    src={profileImg || '/assets/aistudio/image_9ed962ab.png'}
+                    src={profileImg || '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'}
                     alt="Profil şəkli"
                     referrerPolicy="no-referrer"
-                    className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-[#DC1414]/25"
+                    className={`h-16 w-16 shrink-0 rounded-full bg-white ring-2 ring-[#F5B800]/60 ${
+                      !profileImg || profileImg === '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'
+                        ? 'object-contain p-0.5'
+                        : 'object-cover'
+                    }`}
                   />
                   <div>
                     <p className="text-sm font-semibold text-neutral-900">
@@ -1078,6 +1103,28 @@ export function AdminPanel({
                       Sol üstdəki dairəvi düymədə görünəcək
                     </p>
                   </div>
+                </div>
+              </div>
+
+              {/* WhatsApp order number */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-3">
+                <h3 className="font-display text-base font-bold text-neutral-900">
+                  WhatsApp sifariş nömrəsi
+                </h3>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700">
+                    Telefon nömrəsi
+                  </label>
+                  <input
+                    type="tel"
+                    value={whatsappInput}
+                    onChange={(e) => setWhatsappInput(e.target.value)}
+                    placeholder="60-665-55-55"
+                    className="mt-1 h-10 w-full max-w-xs rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
+                  />
+                  <p className="mt-1.5 text-xs text-neutral-500">
+                    Çekdə, saytın alt hissəsində və sifariş göndərmədə istifadə olunur (məs: 60-665-55-55 və ya +994 60 665 55 55)
+                  </p>
                 </div>
               </div>
 
@@ -1103,7 +1150,7 @@ export function AdminPanel({
                     onClick={() => setSplashMode('fixed')}
                     className={`flex-1 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
                       splashMode === 'fixed'
-                        ? 'border-[#DC1414] bg-[#FFF2F2] text-[#B31212]'
+                        ? 'border-[#F5B800] bg-[#FFFBEB] text-[#161618]'
                         : 'border-neutral-200 bg-white text-neutral-600'
                     }`}
                   >
@@ -1114,7 +1161,7 @@ export function AdminPanel({
                     onClick={() => setSplashMode('random')}
                     className={`flex-1 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
                       splashMode === 'random'
-                        ? 'border-[#DC1414] bg-[#FFF2F2] text-[#B31212]'
+                        ? 'border-[#F5B800] bg-[#FFFBEB] text-[#161618]'
                         : 'border-neutral-200 bg-white text-neutral-600'
                     }`}
                   >
@@ -1134,7 +1181,7 @@ export function AdminPanel({
                       max="15"
                       value={fixedSeconds}
                       onChange={(e) => setFixedSeconds(e.target.value)}
-                      className="mt-1 h-10 w-36 rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-36 rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                     />
                   </div>
                 ) : (
@@ -1155,7 +1202,7 @@ export function AdminPanel({
                               prev.map((item, i) => (i === idx ? e.target.value : item))
                             )
                           }
-                          className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#DC1414]"
+                          className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm tabular-nums outline-none focus:border-[#F5B800]"
                         />
                       </div>
                     ))}
@@ -1178,7 +1225,7 @@ export function AdminPanel({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Boş qalsa dəyişmir"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -1190,7 +1237,7 @@ export function AdminPanel({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Təkrar daxil edin"
-                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
                     />
                   </div>
                 </div>
@@ -1199,7 +1246,7 @@ export function AdminPanel({
               {settingsMsg ? (
                 <p
                   className={`text-xs font-medium ${
-                    settingsMsg.type === 'ok' ? 'text-emerald-700' : 'text-[#DC1414]'
+                    settingsMsg.type === 'ok' ? 'text-emerald-700' : 'text-[#B45309]'
                   }`}
                 >
                   {settingsMsg.text}
@@ -1209,7 +1256,7 @@ export function AdminPanel({
               <button
                 type="button"
                 onClick={() => void handleSaveSettings()}
-                className="flex h-12 w-full items-center justify-center rounded-xl bg-[#DC1414] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#B81010]"
+                className="flex h-12 w-full items-center justify-center rounded-xl bg-[#F5B800] px-5 text-sm font-semibold text-[#161618] transition-colors hover:bg-[#DFA600]"
               >
                 Ayarları yadda saxla
               </button>

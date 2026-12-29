@@ -487,8 +487,8 @@ export function BannerEditor({
           onClick={() => fileInputRef.current?.click()}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
             isDraggingFile
-              ? 'border-[#DC1414] bg-[#FFF2F2]'
-              : 'border-neutral-300 bg-neutral-50 hover:border-[#DC1414]/60'
+              ? 'border-[#F5B800] bg-[#FFFBEB]'
+              : 'border-neutral-300 bg-neutral-50 hover:border-[#F5B800]/70'
           }`}
         >
           <input
@@ -502,7 +502,7 @@ export function BannerEditor({
               e.target.value = '';
             }}
           />
-          <Upload className="h-6 w-6 text-[#DC1414]" />
+          <Upload className="h-6 w-6 text-[#8A5E00]" />
           <p className="mt-2 text-sm font-semibold text-neutral-900">
             Şəkil və ya video seçin, yaxud bura sürükləyib buraxın
           </p>
@@ -521,7 +521,7 @@ export function BannerEditor({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Məs: Həftə sonu kampaniyası"
-            className="mt-1.5 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#DC1414]"
+            className="mt-1.5 h-10 w-full rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-[#F5B800]"
           />
         </div>
 
@@ -536,7 +536,7 @@ export function BannerEditor({
                 {mediaRatio !== null ? (
                   <p className="mt-0.5 text-[11px] text-neutral-500">
                     {isPortraitOrNarrow
-                      ? 'Şaquli (TikTok) format aşkarlandı · yanlarda qırmızı-ağ Sushizza fonu göstərilir'
+                      ? 'Şaquli (TikTok) format aşkarlandı · yanlarda sarı-ağ Kassap Döner fonu göstərilir'
                       : 'Üfüqi (geniş) format aşkarlandı'}
                   </p>
                 ) : null}
@@ -549,14 +549,14 @@ export function BannerEditor({
                   setMediaError(false);
                   setHotspots([]);
                 }}
-                className="text-xs font-semibold text-[#DC1414] hover:underline"
+                className="text-xs font-semibold text-[#8A5E00] hover:underline"
               >
                 Medianı dəyiş
               </button>
             </div>
 
             <div
-              className={`relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-neutral-300 bg-[#DC1414] select-none ${
+              className={`relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-neutral-300 bg-[#F5B800] select-none ${
                 isPortraitOrNarrow
                   ? 'h-[min(62vh,460px)] min-h-[300px]'
                   : 'min-h-[180px]'
@@ -590,9 +590,9 @@ export function BannerEditor({
                 }`}
               >
                 {mediaError ? (
-                  <div className="px-6 py-10 text-center text-white">
-                    <p className="font-script text-2xl italic font-bold">Sushizza</p>
-                    <p className="mt-1 text-xs font-medium text-white/90">
+                  <div className="px-6 py-10 text-center text-[#161618]">
+                    <p className="font-display text-2xl font-extrabold tracking-tight">Kassap Döner</p>
+                    <p className="mt-1 text-xs font-medium text-[#161618]/85">
                       Video brauzerdə açılmadı. Zəhmət olmasa MP4 (H.264) formatında yükləyin.
                     </p>
                   </div>
@@ -636,9 +636,9 @@ export function BannerEditor({
                       width: `${spot.width}%`,
                       height: `${spot.height}%`,
                     }}
-                    className="pointer-events-none absolute z-10 flex items-center justify-center border-2 border-[#DC1414] bg-[#DC1414]/25"
+                    className="pointer-events-none absolute z-10 flex items-center justify-center border-2 border-[#F5B800] bg-[#F5B800]/25"
                   >
-                    <span className="rounded bg-[#DC1414] px-1.5 py-0.5 text-[11px] font-bold text-white shadow">
+                    <span className="rounded bg-[#F5B800] px-1.5 py-0.5 text-[11px] font-bold text-[#161618] shadow">
                       {idx + 1}
                     </span>
                   </div>
@@ -653,7 +653,7 @@ export function BannerEditor({
                       width: `${activeDraftRect.width}%`,
                       height: `${activeDraftRect.height}%`,
                     }}
-                    className="pointer-events-none absolute z-10 border-2 border-dashed border-white bg-[#DC1414]/30"
+                    className="pointer-events-none absolute z-10 border-2 border-dashed border-white bg-[#F5B800]/30"
                   />
                 ) : null}
               </div>
@@ -665,7 +665,7 @@ export function BannerEditor({
               <div className="rounded-xl bg-neutral-50 p-4 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-neutral-800">
                   <span>Şəklin göstərilmə müddəti</span>
-                  <span className="tabular-nums text-[#DC1414]">{durationSeconds} san</span>
+                  <span className="tabular-nums text-[#8A5E00]">{durationSeconds} san</span>
                 </div>
                 <input
                   type="range"
@@ -674,7 +674,7 @@ export function BannerEditor({
                   step={1}
                   value={durationSeconds}
                   onChange={(e) => setDurationSeconds(Number(e.target.value))}
-                  className="w-full accent-[#DC1414]"
+                  className="w-full accent-[#F5B800]"
                 />
                 <div className="flex justify-between text-[11px] text-neutral-500">
                   <span>1 san</span>
@@ -685,10 +685,10 @@ export function BannerEditor({
               <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-neutral-800">
                   <span className="flex items-center gap-1.5">
-                    <Scissors className="h-3.5 w-3.5 text-[#DC1414]" />
+                    <Scissors className="h-3.5 w-3.5 text-[#8A5E00]" />
                     Video kəsimi və canlı önizləmə (max 20 san)
                   </span>
-                  <span className="tabular-nums text-[#DC1414]">
+                  <span className="tabular-nums text-[#8A5E00]">
                     {trimStart.toFixed(1)}s — {trimEnd.toFixed(1)}s ({Math.max(0, trimEnd - trimStart).toFixed(1)} san)
                   </span>
                 </div>
@@ -699,7 +699,7 @@ export function BannerEditor({
                     type="button"
                     disabled={mediaError}
                     onClick={togglePreviewPlay}
-                    className="flex h-9 items-center gap-1.5 rounded-lg bg-[#DC1414] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#B81010] disabled:opacity-40"
+                    className="flex h-9 items-center gap-1.5 rounded-lg bg-[#F5B800] px-3.5 text-xs font-semibold text-[#161618] transition-colors hover:bg-[#DFA600] disabled:opacity-40"
                   >
                     {isPreviewPlaying ? (
                       <>
@@ -759,7 +759,7 @@ export function BannerEditor({
                       left: `${trimStartPct}%`,
                       width: `${Math.max(2, trimEndPct - trimStartPct)}%`,
                     }}
-                    className="absolute inset-y-0 border-x-2 border-[#A60C0C] bg-[#DC1414]/85"
+                    className="absolute inset-y-0 border-x-2 border-[#C99200] bg-[#F5B800]/85"
                   />
                   {/* Subtle left/right trim labels */}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2.5 text-[10px] font-bold text-neutral-700">
@@ -796,7 +796,7 @@ export function BannerEditor({
                         }
                         seekPreview(nextStart);
                       }}
-                      className="w-full accent-[#DC1414]"
+                      className="w-full accent-[#F5B800]"
                     />
                   </div>
                   <div>
@@ -814,7 +814,7 @@ export function BannerEditor({
                         setTrimEnd(Number(nextEnd.toFixed(1)));
                         seekPreview(Math.max(trimStart, nextEnd - 0.15));
                       }}
-                      className="w-full accent-[#DC1414]"
+                      className="w-full accent-[#F5B800]"
                     />
                   </div>
                 </div>
@@ -833,13 +833,13 @@ export function BannerEditor({
                     className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2.5"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#DC1414]">
+                      <span className="text-xs font-bold text-[#8A5E00]">
                         Düymə #{idx + 1}
                       </span>
                       <button
                         type="button"
                         onClick={() => removeHotspot(spot.id)}
-                        className="text-neutral-400 hover:text-[#DC1414]"
+                        className="text-neutral-400 hover:text-[#B45309]"
                         aria-label="Düyməni sil"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -853,7 +853,7 @@ export function BannerEditor({
                             actionType: e.target.value === 'whatsapp' ? 'whatsapp' : 'link',
                           })
                         }
-                        className="h-9 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-medium outline-none focus:border-[#DC1414]"
+                        className="h-9 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-medium outline-none focus:border-[#F5B800]"
                       >
                         <option value="link">Link (URL)</option>
                         <option value="whatsapp">WhatsApp nömrəsi</option>
@@ -872,10 +872,10 @@ export function BannerEditor({
                           onChange={(e) => updateHotspot(spot.id, { target: e.target.value })}
                           placeholder={
                             spot.actionType === 'whatsapp'
-                              ? '994603909696'
+                              ? '994606655555'
                               : 'https://instagram.com/...'
                           }
-                          className="h-9 w-full rounded-lg border border-neutral-200 bg-white pl-8 pr-3 text-xs outline-none focus:border-[#DC1414]"
+                          className="h-9 w-full rounded-lg border border-neutral-200 bg-white pl-8 pr-3 text-xs outline-none focus:border-[#F5B800]"
                         />
                       </div>
                     </div>
@@ -884,7 +884,7 @@ export function BannerEditor({
                       value={spot.label || ''}
                       onChange={(e) => updateHotspot(spot.id, { label: e.target.value })}
                       placeholder="Düymə adı / ipucu (istəyə bağlı)"
-                      className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-[#DC1414]"
+                      className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-[#F5B800]"
                     />
                   </div>
                 ))}
@@ -893,14 +893,14 @@ export function BannerEditor({
           </div>
         ) : null}
 
-        {error ? <p className="text-xs font-medium text-[#DC1414]">{error}</p> : null}
+        {error ? <p className="text-xs font-medium text-[#B45309]">{error}</p> : null}
         {notice ? <p className="text-xs font-medium text-emerald-700">{notice}</p> : null}
 
         <button
           type="button"
           onClick={handleSave}
           disabled={!mediaUrl}
-          className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#DC1414] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#B81010] disabled:opacity-50"
+          className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#F5B800] px-4 text-sm font-semibold text-[#161618] transition-colors hover:bg-[#DFA600] disabled:opacity-50"
         >
           {editingId ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
           <span>{editingId ? 'Dəyişiklikləri yadda saxla' : 'Banneri əlavə et'}</span>
@@ -924,7 +924,7 @@ export function BannerEditor({
                 key={b.id}
                 className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-3"
               >
-                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-[#DC1414]">
+                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-[#F5B800]">
                   {b.mediaType === 'image' ? (
                     <img
                       src={b.mediaUrl}
@@ -989,7 +989,7 @@ export function BannerEditor({
                     type="button"
                     onClick={() => void handleDelete(b.id)}
                     aria-label="Sil"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-[#FFF2F2] hover:text-[#DC1414]"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-[#FFFBEB] hover:text-[#B45309]"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>

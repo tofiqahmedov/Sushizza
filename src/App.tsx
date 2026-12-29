@@ -34,7 +34,9 @@ import { ProductDetailModal } from './components/ProductDetailModal.tsx';
 import { SushiLoader } from './components/SushiLoader.tsx';
 import { SushizzaPlaceholder } from './components/SushizzaPlaceholder.tsx';
 
-const DEFAULT_LOGO = '/assets/aistudio/image_9ed962ab.png';
+import { formatPhoneAz } from './lib/receipt.ts';
+
+const DEFAULT_LOGO = '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg';
 
 function pickSplashDurationMs(settings: SplashSettings): number {
   if (settings.mode === 'random' && Array.isArray(settings.randomSeconds) && settings.randomSeconds.length > 0) {
@@ -251,8 +253,8 @@ export default function App() {
   );
 
   const profileAvatar = store?.profileImageUrl || DEFAULT_LOGO;
-  const whatsappNumber = store?.whatsappNumber || '994603909696';
-  const formattedWhatsapp = `+${whatsappNumber.slice(0, 3)} ${whatsappNumber.slice(3, 5)} ${whatsappNumber.slice(5, 8)} ${whatsappNumber.slice(8, 10)} ${whatsappNumber.slice(10)}`;
+  const whatsappNumber = store?.whatsappNumber || '994606655555';
+  const formattedWhatsapp = formatPhoneAz(whatsappNumber);
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#161618]">
@@ -271,30 +273,35 @@ export default function App() {
               type="button"
               onClick={handleProfileButtonClick}
               aria-label="Profil"
-              className="group relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-full ring-2 ring-[#DC1414]/25 transition-all hover:ring-[#DC1414] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC1414]"
+              className="group relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-white ring-2 ring-[#F5B800] transition-all hover:ring-[#DFA600] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5B800]"
             >
               <img
                 src={profileAvatar}
                 alt="Profil"
                 referrerPolicy="no-referrer"
-                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                className={`h-full w-full transition-transform duration-200 group-hover:scale-105 ${
+                  profileAvatar === DEFAULT_LOGO ? 'object-contain p-0.5' : 'object-cover'
+                }`}
               />
             </button>
           </div>
 
-          {/* Center Sushizza logo area */}
+          {/* Center Kassap Döner logo area */}
           <a
             href="#top"
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#DC1414]"
-            aria-label="Sushizza ana səhifə"
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F5B800]"
+            aria-label="Kassap Döner ana səhifə"
           >
-            <img
-              src={DEFAULT_LOGO}
-              alt="Sushizza loqo"
-              className="h-11 w-11 rounded-full object-cover shadow-sm sm:h-12 sm:w-12"
-            />
-            <span className="font-script text-[28px] italic font-bold leading-none tracking-tight text-[#DC1414] sm:text-[32px]">
-              Sushizza
+            <div className="relative h-10 w-[108px] overflow-hidden rounded-lg bg-white sm:h-12 sm:w-[130px]">
+              <img
+                src={DEFAULT_LOGO}
+                alt="Kassap Döner loqo"
+                referrerPolicy="no-referrer"
+                className="h-full w-full scale-[1.06] object-cover object-center"
+              />
+            </div>
+            <span className="font-display hidden text-xl font-extrabold tracking-tight text-[#161618] sm:inline sm:text-2xl">
+              Kassap <span className="text-[#C99200]">Döner</span>
             </span>
           </a>
 
@@ -304,7 +311,7 @@ export default function App() {
               type="button"
               onClick={() => setCartOpen(true)}
               aria-label="Səbəti aç"
-              className="relative flex h-11 items-center gap-2 rounded-full bg-[#DC1414] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#B81010] whitespace-nowrap shrink-0"
+              className="relative flex h-11 items-center gap-2 rounded-full bg-[#F5B800] px-4 text-sm font-bold text-[#161618] transition-colors hover:bg-[#DFA600] whitespace-nowrap shrink-0"
             >
               <ShoppingBag className="h-4 w-4" />
               <span className="hidden sm:inline">Səbət</span>
@@ -336,8 +343,8 @@ export default function App() {
                     onClick={() => setSelectedCategory(cat)}
                     className={`whitespace-nowrap shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
                       active
-                        ? 'bg-[#DC1414] text-white'
-                        : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200/80 hover:text-neutral-950'
+                        ? 'bg-[#F5B800] text-[#161618]'
+                        : 'bg-neutral-100 text-neutral-700 hover:bg-[#FFFBEB] hover:text-neutral-950'
                     }`}
                   >
                     {cat}
@@ -354,19 +361,19 @@ export default function App() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Menyuda axtar..."
                 aria-label="Menyuda axtar"
-                className="h-10 w-full rounded-full border border-neutral-200 bg-[#F7F7F8] pl-10 pr-4 text-sm text-neutral-900 outline-none transition-colors focus:border-[#DC1414] focus:bg-white"
+                className="h-10 w-full rounded-full border border-neutral-200 bg-[#F7F7F8] pl-10 pr-4 text-sm text-neutral-900 outline-none transition-colors focus:border-[#F5B800] focus:bg-white"
               />
             </div>
           </div>
 
           {/* Load Error State */}
           {loadError ? (
-            <div className="mt-8 rounded-2xl border border-[#F2C7C7] bg-[#FFF5F5] p-6 text-center">
-              <p className="text-sm font-semibold text-[#B31212]">{loadError}</p>
+            <div className="mt-8 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-6 text-center">
+              <p className="text-sm font-semibold text-[#8A5E00]">{loadError}</p>
               <button
                 type="button"
                 onClick={() => void loadStore(false)}
-                className="mt-3 rounded-xl bg-[#DC1414] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B81010]"
+                className="mt-3 rounded-xl bg-[#F5B800] px-4 py-2 text-xs font-bold text-[#161618] hover:bg-[#DFA600]"
               >
                 Yenidən yoxla
               </button>
@@ -399,16 +406,16 @@ export default function App() {
       </main>
 
       {/* Clean Footer */}
-      <footer className="mt-auto border-t border-neutral-200 bg-[#FAFAFB]">
+      <footer className="mt-auto border-t border-neutral-200 bg-[#FFFBEB]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-7 sm:flex-row sm:px-6">
           <div className="flex items-center gap-2.5">
             <img
               src={DEFAULT_LOGO}
-              alt="Sushizza"
-              className="h-9 w-9 rounded-full object-cover"
+              alt="Kassap Döner"
+              className="h-9 w-auto rounded-lg object-contain"
             />
-            <span className="font-script text-xl italic font-bold text-[#DC1414]">
-              Sushizza
+            <span className="font-display text-lg font-extrabold text-[#161618]">
+              Kassap <span className="text-[#C99200]">Döner</span>
             </span>
           </div>
 
@@ -416,9 +423,9 @@ export default function App() {
             href={`https://wa.me/${whatsappNumber}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 text-sm font-semibold text-neutral-800 transition-colors hover:text-[#DC1414]"
+            className="flex items-center gap-2 text-sm font-semibold text-neutral-800 transition-colors hover:text-[#996A00]"
           >
-            <MessageCircle className="h-4 w-4 text-[#DC1414]" />
+            <MessageCircle className="h-4 w-4 text-[#C99200]" />
             <span className="tabular-nums">{formattedWhatsapp}</span>
           </a>
         </div>
@@ -430,7 +437,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setCartOpen(true)}
-            className="flex h-12 w-full items-center justify-between rounded-2xl bg-[#DC1414] px-5 text-sm font-semibold text-white shadow-xl shadow-[#DC1414]/30 active:scale-[0.99]"
+            className="flex h-12 w-full items-center justify-between rounded-2xl bg-[#F5B800] px-5 text-sm font-bold text-[#161618] shadow-xl shadow-[#F5B800]/30 active:scale-[0.99]"
           >
             <span>Səbət ({totalCartCount})</span>
             <span className="font-display tabular-nums">{formatAZN(totalCartAmount)}</span>
@@ -542,7 +549,7 @@ function ProductCard({ product, onOpen }: ProductCardProps) {
           onOpen();
         }
       }}
-      className="group flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-neutral-200/90 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-[#DC1414]"
+      className="group flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-neutral-200/90 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-[#F5B800] hover:shadow-lg focus-visible:outline-2 focus-visible:outline-[#F5B800]"
     >
       {/* Product Photo */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-neutral-100">
@@ -584,8 +591,8 @@ function ProductCard({ product, onOpen }: ProductCardProps) {
                   key={idx}
                   className={`h-1.5 rounded-full transition-all ${
                     idx === safeIdx
-                      ? 'w-4 bg-white shadow-xs'
-                      : 'w-1.5 bg-white/55'
+                      ? 'w-4 bg-[#F5B800] shadow-xs'
+                      : 'w-1.5 bg-white/70'
                   }`}
                 />
               ))}
@@ -601,7 +608,7 @@ function ProductCard({ product, onOpen }: ProductCardProps) {
           {hasDiscount ? (
             <>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span className="font-semibold text-[#DC1414]">
+              <span className="font-bold text-[#996A00]">
                 {product.discountType === 'percent'
                   ? `-${product.discountValue}%`
                   : `-${formatAZN(product.discountValue || 0)}`}
@@ -622,7 +629,7 @@ function ProductCard({ product, onOpen }: ProductCardProps) {
 
         <div className="mt-auto flex items-center justify-between gap-3 pt-4">
           <div className="flex items-baseline gap-2">
-            <span className="font-display text-lg font-bold tabular-nums text-[#DC1414]">
+            <span className="font-display text-lg font-extrabold tabular-nums text-[#8A5E00]">
               {formatAZN(finalPrice)}
             </span>
             {hasDiscount ? (
@@ -638,7 +645,7 @@ function ProductCard({ product, onOpen }: ProductCardProps) {
               e.stopPropagation();
               onOpen();
             }}
-            className="flex h-9 items-center gap-1 rounded-xl bg-neutral-100 px-3.5 text-xs font-semibold text-neutral-900 transition-colors group-hover:bg-[#DC1414] group-hover:text-white"
+            className="flex h-9 items-center gap-1 rounded-xl bg-[#FFFBEB] px-3.5 text-xs font-bold text-[#161618] ring-1 ring-[#FDE68A] transition-colors group-hover:bg-[#F5B800] group-hover:ring-[#F5B800]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Əlavə et</span>

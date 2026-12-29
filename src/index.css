@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 :root {
-  --brand-red: #dc1414;
-  --brand-red-dark: #b31212;
-  --brand-red-soft: #fff1f1;
+  --brand-yellow: #f5b800;
+  --brand-yellow-dark: #c99200;
+  --brand-yellow-soft: #fffbeb;
   --ink: #161618;
   --ink-muted: #5c5c66;
   --canvas: #ffffff;

@@ -66,21 +66,21 @@ export function PasswordModal({ onClose, onSubmit }: PasswordModalProps) {
               autoFocus
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 text-sm text-neutral-900 outline-none transition-colors focus:border-[#DC1414]"
+              className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3.5 text-sm text-neutral-900 outline-none transition-colors focus:border-[#F5B800]"
               autoComplete="current-password"
             />
             <button
               type="submit"
               disabled={submitting || !password}
               aria-label="Daxil ol"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#DC1414] text-white transition-colors hover:bg-[#B81010] disabled:opacity-50"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F5B800] text-[#161618] transition-colors hover:bg-[#DFA600] disabled:opacity-50"
             >
               <ArrowRight className="h-5 w-5" />
             </button>
           </div>
 
           {error ? (
-            <p className="text-xs font-medium text-[#DC1414]" role="alert">
+            <p className="text-xs font-medium text-[#B45309]" role="alert">
               {error}
             </p>
           ) : null}

@@ -109,7 +109,7 @@ export function ProductDetailModal({
           type="button"
           onClick={onClose}
           aria-label="Bağla"
-          className="absolute right-3 top-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-neutral-800 shadow-sm transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-[#DC1414]"
+          className="absolute right-3 top-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-neutral-800 shadow-sm transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-[#F5B800]"
         >
           <X className="h-5 w-5" />
         </button>
@@ -198,7 +198,7 @@ export function ProductDetailModal({
                     aria-label={`Şəkil ${idx + 1}`}
                     className={`relative h-14 w-16 shrink-0 overflow-hidden rounded-lg transition-all ${
                       isActive
-                        ? 'ring-2 ring-[#DC1414] ring-offset-1'
+                        ? 'ring-2 ring-[#F5B800] ring-offset-1'
                         : 'opacity-70 hover:opacity-100'
                     }`}
                   >
@@ -229,7 +229,7 @@ export function ProductDetailModal({
                 {hasDiscount ? (
                   <>
                     <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span className="font-semibold text-[#DC1414]">
+                    <span className="font-semibold text-[#996A00]">
                       {product.discountType === 'percent'
                         ? `-${product.discountValue}% endirim`
                         : `-${formatAZN(product.discountValue || 0)} endirim`}
@@ -244,7 +244,7 @@ export function ProductDetailModal({
                 {product.name}
               </h2>
               <div className="mt-2 flex items-baseline gap-2.5">
-                <span className="font-display text-xl font-bold tabular-nums text-[#DC1414]">
+                <span className="font-display text-xl font-extrabold tabular-nums text-[#8A5E00]">
                   {formatAZN(discountedBase)}
                 </span>
                 {hasDiscount ? (
@@ -282,14 +282,14 @@ export function ProductDetailModal({
                         type="button"
                         onClick={() => toggleAddon(addon.id)}
                         className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                          checked ? 'bg-[#FFF5F5]' : 'bg-white hover:bg-neutral-50'
+                          checked ? 'bg-[#FFFBEB]' : 'bg-white hover:bg-neutral-50'
                         }`}
                       >
                         <span className="flex items-center gap-3">
                           <span
                             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                               checked
-                                ? 'border-[#DC1414] bg-[#DC1414] text-white'
+                                ? 'border-[#F5B800] bg-[#F5B800] text-[#161618]'
                                 : 'border-neutral-300 bg-white'
                             }`}
                           >
@@ -338,7 +338,7 @@ export function ProductDetailModal({
           <button
             type="button"
             onClick={handleAdd}
-            className="flex h-11 flex-1 items-center justify-between rounded-xl bg-[#DC1414] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#B81010] active:scale-[0.99]"
+            className="flex h-11 flex-1 items-center justify-between rounded-xl bg-[#F5B800] px-5 text-sm font-bold text-[#161618] transition-colors hover:bg-[#DFA600] active:scale-[0.99]"
           >
             <span className="whitespace-nowrap">Səbətə əlavə et</span>
             <span className="tabular-nums">{formatAZN(grandTotal)}</span>

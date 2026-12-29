@@ -83,6 +83,7 @@ export function updateAdminSettings(
   token: string,
   payload: {
     profileImageUrl?: string;
+    whatsappNumber?: string;
     splashSettings?: SplashSettings;
     newPassword?: string;
   }

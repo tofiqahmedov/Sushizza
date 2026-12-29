@@ -248,8 +248,8 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
 
   return (
     <section
-      className="relative w-full overflow-hidden bg-[#DC1414] select-none"
-      aria-label="Sushizza kampaniya banneri"
+      className="relative w-full overflow-hidden bg-[#F5B800] select-none"
+      aria-label="Kassap Döner kampaniya banneri"
     >
       <div
         className={`relative flex w-full items-center justify-center overflow-hidden ${
@@ -258,20 +258,23 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
             : 'min-h-[180px]'
         }`}
       >
-        {/* Red & white branded backdrop fills any margin around narrow/tall or capped banners */}
+        {/* Yellow & white branded backdrop fills any margin around narrow/tall or capped banners */}
         <BannerBackdrop />
 
         {isFailed ? (
-          <div className="relative z-[1] flex min-h-[260px] flex-col items-center justify-center gap-3 px-6 py-12 text-center text-white">
-            <img
-              src="/assets/aistudio/image_9ed962ab.png"
-              alt="Sushizza"
-              className="h-20 w-20 rounded-full bg-white p-1 shadow-xl"
-            />
-            <p className="font-script text-3xl italic font-bold drop-shadow-sm">
-              Sushizza
+          <div className="relative z-[1] flex min-h-[260px] flex-col items-center justify-center gap-3 px-6 py-12 text-center text-[#161618]">
+            <div className="aspect-[2.35/1] w-52 overflow-hidden rounded-xl bg-white shadow-xl">
+              <img
+                src="/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg"
+                alt="Kassap Döner"
+                referrerPolicy="no-referrer"
+                className="h-full w-full scale-[1.06] object-cover object-center"
+              />
+            </div>
+            <p className="font-display text-2xl font-extrabold drop-shadow-sm">
+              Kassap Döner
             </p>
-            <p className="max-w-sm text-xs font-medium text-white/90">
+            <p className="max-w-sm text-xs font-medium text-[#161618]/85">
               Video bu brauzerdə oynadıla bilmədi (MP4 formatında yükləməyiniz tövsiyə olunur)
             </p>
           </div>
@@ -303,7 +306,7 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
               <img
                 key={`${activeBanner.id}-${safeIndex}`}
                 src={activeBanner.mediaUrl}
-                alt={activeBanner.title || 'Sushizza Banner'}
+                alt={activeBanner.title || 'Kassap Döner Banner'}
                 referrerPolicy="no-referrer"
                 onLoad={(e) => {
                   const img = e.currentTarget;
@@ -425,7 +428,7 @@ export function BannerCarousel({ banners }: BannerCarouselProps) {
               className="h-1 flex-1 overflow-hidden rounded-full bg-white/30"
             >
               <div
-                className="h-full bg-[#DC1414] transition-[width] duration-75 ease-linear"
+                className="h-full bg-[#F5B800] transition-[width] duration-75 ease-linear"
                 style={{ width: `${fillPct}%` }}
               />
             </div>

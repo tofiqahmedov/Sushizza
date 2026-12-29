@@ -5,28 +5,33 @@ interface SushiLoaderProps {
   label?: string;
 }
 
-interface SauceDrop {
+interface SmokePuff {
   x: number;
   y: number;
   vx: number;
   vy: number;
   radius: number;
+  grow: number;
   alpha: number;
-  maxLife: number;
   life: number;
-  stretch: number;
+  maxLife: number;
 }
 
-interface SauceRing {
-  radius: number;
-  alpha: number;
+interface ImpactSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  len: number;
+  life: number;
+  maxLife: number;
 }
 
 /**
- * Full-screen or overlay loading animation featuring:
- * - Two chopsticks tossing 1 salmon nigiri sushi upward and catching it on landing
- * - Outward soy sauce splashes on every single catch
- * - Bold red-and-white "Sushizza" script wordmark styled after the restaurant logo
+ * Full-screen or overlay loading animation for Kassap Döner:
+ * - Features the signature black-and-yellow Kassap Döner butcher cleaver (balta)
+ * - Cleaver raises up, chops swiftly down onto the block, emitting billowing white smoke (duman)
+ *   and crisp yellow sparks on every impact, repeating seamlessly.
  */
 export function SushiLoader({ mode = 'splash', label }: SushiLoaderProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -37,8 +42,8 @@ export function SushiLoader({ mode = 'splash', label }: SushiLoaderProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const width = 340;
-    const height = 240;
+    const width = 360;
+    const height = 260;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = width * dpr;
     canvas.height = height * dpr;
@@ -47,176 +52,168 @@ export function SushiLoader({ mode = 'splash', label }: SushiLoaderProps) {
     let rafId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
-    let prevCycleIndex = -1;
+    let prevCycle = -1;
+    let impactedThisCycle = false;
 
-    const cycleDuration = 1.05; // seconds per toss-and-catch
-    const baseSushiY = 166;
-    const centerX = width / 2;
+    const cycleDuration = 0.92; // seconds per raise -> chop -> smoke
+    const blockY = 192;
+    const pivotX = 278;
+    const pivotY = blockY - 12;
 
-    const drops: SauceDrop[] = [];
-    const rings: SauceRing[] = [];
+    const smokes: SmokePuff[] = [];
+    const sparks: ImpactSpark[] = [];
 
-    const spawnSauceSplash = () => {
-      rings.push({ radius: 14, alpha: 0.5 });
-      const count = 20;
-      for (let i = 0; i < count; i++) {
-        // Fan splashes widely left, right, upward, and slightly down
+    const spawnSmokeBurst = () => {
+      // Billowing puffs bursting left, right, and upward from the blade impact
+      for (let i = 0; i < 16; i++) {
         const side = i % 2 === 0 ? -1 : 1;
-        const spreadAngle =
-          side === -1
-            ? Math.PI + (Math.random() * 1.15 - 0.15) // left/up
-            : -Math.random() * 1.15 + 0.15; // right/up
-        const speed = 95 + Math.random() * 195;
-        drops.push({
-          x: centerX + (Math.random() - 0.5) * 32,
-          y: baseSushiY + 10 + (Math.random() - 0.5) * 6,
-          vx: Math.cos(spreadAngle) * speed,
-          vy: Math.sin(spreadAngle) * speed - 65 - Math.random() * 55,
-          radius: 2.8 + Math.random() * 4.8,
-          alpha: 0.95,
-          maxLife: 0.45 + Math.random() * 0.45,
+        const spreadX = (Math.random() - 0.5) * 95 + side * (20 + Math.random() * 48);
+        smokes.push({
+          x: 158 + (Math.random() - 0.5) * 86,
+          y: blockY - 4 - Math.random() * 10,
+          vx: spreadX * 0.95,
+          vy: -(48 + Math.random() * 78),
+          radius: 10 + Math.random() * 14,
+          grow: 22 + Math.random() * 24,
+          alpha: 0.78 + Math.random() * 0.2,
           life: 0,
-          stretch: 1 + Math.random() * 0.8,
+          maxLife: 0.78 + Math.random() * 0.48,
         });
       }
-      // Small crown droplets going straight up/side
-      for (let i = 0; i < 6; i++) {
-        drops.push({
-          x: centerX + (Math.random() - 0.5) * 20,
-          y: baseSushiY + 6,
-          vx: (Math.random() - 0.5) * 260,
-          vy: -130 - Math.random() * 120,
-          radius: 2 + Math.random() * 2.5,
-          alpha: 0.85,
-          maxLife: 0.38 + Math.random() * 0.25,
+      // Crisp bright yellow/white sparks at impact line
+      for (let i = 0; i < 10; i++) {
+        const angle = i % 2 === 0 ? Math.PI + Math.random() * 0.9 : -Math.random() * 0.9;
+        const speed = 115 + Math.random() * 145;
+        sparks.push({
+          x: 150 + (Math.random() - 0.5) * 70,
+          y: blockY - 2,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 30,
+          len: 9 + Math.random() * 10,
           life: 0,
-          stretch: 1.5,
+          maxLife: 0.24 + Math.random() * 0.14,
         });
       }
     };
 
-    const drawSushiNigiri = (x: number, y: number, angle: number, scaleX: number, scaleY: number) => {
+    const drawChoppingBlock = (recoilY: number, shakeX: number) => {
       ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-      ctx.scale(scaleX, scaleY);
+      ctx.translate(shakeX, recoilY);
 
-      // Rice bed
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = '#E5DFD6';
-      ctx.lineWidth = 2;
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(22, 22, 24, 0.22)';
       ctx.beginPath();
-      ctx.roundRect(-27, -2, 54, 24, 11);
-      ctx.fill();
-      ctx.stroke();
-
-      // Subtle rice grain texture
-      ctx.fillStyle = '#ECE6DD';
-      ctx.beginPath();
-      ctx.ellipse(-11, 10, 4.2, 2.2, 0.2, 0, Math.PI * 2);
-      ctx.ellipse(2, 13, 4.2, 2.2, -0.15, 0, Math.PI * 2);
-      ctx.ellipse(15, 9, 3.8, 2.0, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(174, blockY + 34, 118, 12, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Nori band (matches logo dark seaweed wrap)
-      ctx.fillStyle = '#1E1B18';
-      ctx.beginPath();
-      ctx.roundRect(-12, -11, 24, 34, 4);
-      ctx.fill();
-
-      // Salmon topping
-      const salmonGrad = ctx.createLinearGradient(-32, -16, 32, 6);
-      salmonGrad.addColorStop(0, '#FF7D45');
-      salmonGrad.addColorStop(0.55, '#FF5C28');
-      salmonGrad.addColorStop(1, '#E84419');
-      ctx.fillStyle = salmonGrad;
-      ctx.beginPath();
-      ctx.moveTo(-34, 4);
-      ctx.quadraticCurveTo(-24, -18, 0, -19);
-      ctx.quadraticCurveTo(24, -18, 34, 4);
-      ctx.quadraticCurveTo(20, 8, 0, 5);
-      ctx.quadraticCurveTo(-20, 8, -34, 4);
-      ctx.closePath();
-      ctx.fill();
-
-      // White outline to match logo aesthetic
+      // Thick dark butcher block matching Kassap Döner sign
+      ctx.fillStyle = '#1C1C20';
       ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      // Glossy salmon fat stripes
-      ctx.strokeStyle = 'rgba(255, 240, 224, 0.72)';
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
-      for (const ox of [-18, -5, 8, 20]) {
-        ctx.beginPath();
-        ctx.moveTo(ox - 5, -13);
-        ctx.quadraticCurveTo(ox + 2, -6, ox + 5, 1);
-        ctx.stroke();
-      }
-
-      // Fresh soy gleam on top
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(-16, -11);
-      ctx.quadraticCurveTo(0, -15, 14, -11);
+      ctx.roundRect(62, blockY, 224, 30, 10);
+      ctx.fill();
       ctx.stroke();
+
+      // Crisp yellow stripe accent on block front
+      ctx.fillStyle = '#F5B800';
+      ctx.beginPath();
+      ctx.roundRect(68, blockY + 20, 212, 6, 3);
+      ctx.fill();
+
+      // Subtle glossy top cut surface
+      ctx.fillStyle = '#2F2F36';
+      ctx.beginPath();
+      ctx.roundRect(68, blockY + 3, 212, 7, 3);
+      ctx.fill();
 
       ctx.restore();
     };
 
-    const drawChopstick = (isBottom: boolean, yOffset: number, openAngle: number) => {
+    const drawCleaver = (angleRad: number, liftY: number) => {
       ctx.save();
-      // Right-anchored pair of crisp red-and-white Japanese chopsticks
-      const pivotX = width - 16;
-      const pivotY = baseSushiY + (isBottom ? 24 : 8) + yOffset;
-      ctx.translate(pivotX, pivotY);
-      ctx.rotate(openAngle);
+      ctx.translate(pivotX, pivotY + liftY);
+      ctx.rotate(angleRad);
 
-      // Shadow
+      // White sticker-style outer glow so cleaver pops boldly on yellow & white
       ctx.save();
-      ctx.translate(0, 6);
-      ctx.fillStyle = 'rgba(120, 0, 0, 0.14)';
+      ctx.shadowColor = 'rgba(22, 22, 24, 0.24)';
+      ctx.shadowBlur = 16;
+      ctx.shadowOffsetY = 8;
+
+      // Yellow cleaver blade (slanted rectangle like Kassap Döner logo)
+      ctx.fillStyle = '#FFC400';
+      ctx.strokeStyle = '#161618';
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(0, -4);
-      ctx.lineTo(-210, -2.5);
-      ctx.lineTo(-210, 2.5);
-      ctx.lineTo(0, 6);
+      ctx.moveTo(-206, -54);
+      ctx.lineTo(-92, -62);
+      ctx.lineTo(-82, 8);
+      ctx.lineTo(-194, 12);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
       ctx.restore();
 
-      // White border around chopstick (echoes logo style)
+      // Inner dark metallic cutting edge bevel along bottom of blade
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.moveTo(2, -7.5);
-      ctx.lineTo(-214, -4.5);
-      ctx.lineTo(-214, 4.5);
-      ctx.lineTo(2, 8.5);
+      ctx.moveTo(-191, 1);
+      ctx.lineTo(-85, -2);
+      ctx.lineTo(-84, 5);
+      ctx.lineTo(-192, 9);
       ctx.closePath();
       ctx.fill();
 
-      // Wood/Red body
-      const bodyGrad = ctx.createLinearGradient(0, -5, -210, 5);
-      bodyGrad.addColorStop(0, '#DC1414');
-      bodyGrad.addColorStop(0.32, '#DC1414');
-      bodyGrad.addColorStop(0.35, '#F5EFE6');
-      bodyGrad.addColorStop(0.39, '#E4C399');
-      bodyGrad.addColorStop(1, '#C6955B');
-      ctx.fillStyle = bodyGrad;
+      // Subtle hanging hole at blade front corner
+      ctx.fillStyle = '#161618';
       ctx.beginPath();
-      ctx.moveTo(0, -5);
-      ctx.lineTo(-210, -2.4);
-      ctx.lineTo(-210, 2.4);
-      ctx.lineTo(0, 6);
+      ctx.arc(-188, -38, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Diagonal white gloss reflection on blade
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+      ctx.beginPath();
+      ctx.moveTo(-152, -52);
+      ctx.lineTo(-128, -54);
+      ctx.lineTo(-144, 0);
+      ctx.lineTo(-168, 0);
       ctx.closePath();
       ctx.fill();
 
-      // Decorative white grip bands on chopstick handle
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(-38, -4.8, 4.5, 10.2);
-      ctx.fillRect(-52, -4.5, 3, 9.6);
+      // Black riveted handle (matches the 3 yellow rivets in Kassap Döner sign!)
+      ctx.fillStyle = '#161618';
+      ctx.strokeStyle = '#FFC400';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-92, -58);
+      ctx.lineTo(14, -52);
+      ctx.quadraticCurveTo(32, -50, 32, -32);
+      ctx.quadraticCurveTo(32, -16, 12, -16);
+      ctx.lineTo(-86, -24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Three signature yellow rivets on handle
+      ctx.fillStyle = '#FFC400';
+      for (const rx of [-58, -28, 2]) {
+        ctx.beginPath();
+        ctx.arc(rx, -37, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Bold slanted "KASSAP" mark on blade
+      ctx.fillStyle = '#161618';
+      ctx.font = '800 18px "Outfit", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.save();
+      ctx.translate(-138, -24);
+      ctx.rotate(-0.04);
+      ctx.fillText('DÖNER', 0, 0);
+      ctx.restore();
 
       ctx.restore();
     };
@@ -229,139 +226,123 @@ export function SushiLoader({ mode = 'splash', label }: SushiLoaderProps) {
       const cycleIndex = Math.floor(elapsed / cycleDuration);
       const t = (elapsed % cycleDuration) / cycleDuration; // 0..1
 
-      // Catch moment happens right at the start of each cycle after the first toss
-      const airborneStart = 0.14;
-      const airborneEnd = 0.84;
-
-      // Trigger soy sauce splash when sushi lands back on chopsticks!
-      if (cycleIndex !== prevCycleIndex) {
-        prevCycleIndex = cycleIndex;
-        if (cycleIndex > 0) {
-          spawnSauceSplash();
-        }
+      if (cycleIndex !== prevCycle) {
+        prevCycle = cycleIndex;
+        impactedThisCycle = false;
       }
 
-      // Compute sushi position, rotation & squash/stretch
-      let sushiY = baseSushiY;
-      let sushiAngle = 0;
-      let scaleX = 1;
-      let scaleY = 1;
-      let chopstickDip = 0;
-      let topOpen = -0.09;
-      let bottomOpen = 0.04;
+      // Smooth chop curve: raise (0..0.46) -> fast strike down (0.46..0.60) -> hold/rebound + smoke (0.60..1.0)
+      let angleRad = 0;
+      let liftY = 0;
+      let recoilY = 0;
+      let shakeX = 0;
 
-      if (t >= airborneStart && t <= airborneEnd) {
-        // Flying through the sky in a crisp parabolic arc
-        const u = (t - airborneStart) / (airborneEnd - airborneStart); // 0..1
-        const arc = 4 * u * (1 - u); // peak 1 at u=0.5
-        sushiY = baseSushiY - arc * 108;
-        sushiAngle = u * Math.PI * 2; // playful full flip
-        // Subtle vertical stretch during launch & fall
-        const speedAbs = Math.abs(1 - 2 * u);
-        scaleY = 1 + speedAbs * 0.08;
-        scaleX = 1 - speedAbs * 0.06;
-
-        // Chopsticks flick upward on toss, then open slightly waiting to catch
-        if (u < 0.2) {
-          chopstickDip = -Math.sin((u / 0.2) * Math.PI) * 14;
-          topOpen = -0.19;
-          bottomOpen = 0.08;
-        } else {
-          chopstickDip = 3;
-          topOpen = -0.15;
-          bottomOpen = 0.06;
-        }
-      } else if (t < airborneStart) {
-        // Impact squash & recoil right after catch!
-        const c = t / airborneStart; // 0..1
-        const bounce = Math.sin(c * Math.PI);
-        chopstickDip = bounce * 16;
-        sushiY = baseSushiY + bounce * 16;
-        scaleX = 1 + bounce * 0.17;
-        scaleY = 1 - bounce * 0.15;
-        topOpen = -0.07;
-        bottomOpen = 0.03;
+      if (t < 0.44) {
+        // Raising cleaver upward
+        const u = t / 0.44;
+        const ease = 1 - Math.pow(1 - u, 3);
+        angleRad = ease * 0.88; // pivots blade tip high up (clockwise around right handle!)
+        liftY = -ease * 22;
+      } else if (t < 0.56) {
+        // Rapid powerful chop straight down!
+        const u = (t - 0.44) / 0.12;
+        const easeIn = u * u * u;
+        angleRad = (1 - easeIn) * 0.88;
+        liftY = -(1 - easeIn) * 22;
       } else {
-        // Anticipation crouch right before launching up again
-        const p = (t - airborneEnd) / (1 - airborneEnd); // 0..1
-        const dip = Math.sin(p * Math.PI);
-        chopstickDip = dip * 11;
-        sushiY = baseSushiY + dip * 11;
-        scaleX = 1 + dip * 0.08;
-        scaleY = 1 - dip * 0.07;
+        // Impact! Spawn smoke burst right once on contact
+        if (!impactedThisCycle) {
+          impactedThisCycle = true;
+          spawnSmokeBurst();
+        }
+        const u = (t - 0.56) / 0.44;
+        const decay = Math.exp(-u * 6.5);
+        angleRad = -Math.sin(u * 26) * 0.03 * decay;
+        recoilY = Math.sin(u * Math.PI) * 5 * decay;
+        shakeX = Math.sin(u * 40) * 3.5 * decay;
       }
 
-      // Clear canvas
       ctx.clearRect(0, 0, width, height);
 
-      // Update & draw expanding soy sauce impact rings
-      for (let i = rings.length - 1; i >= 0; i--) {
-        const ring = rings[i];
-        ring.radius += dt * 165;
-        ring.alpha -= dt * 1.45;
-        if (ring.alpha <= 0) {
-          rings.splice(i, 1);
+      // Update & draw billowing white smoke puffs BEHIND & rising around the blade
+      for (let i = smokes.length - 1; i >= 0; i--) {
+        const s = smokes[i];
+        s.life += dt;
+        if (s.life >= s.maxLife) {
+          smokes.splice(i, 1);
           continue;
         }
+        const p = s.life / s.maxLife;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vx *= 0.94;
+        s.vy *= 0.97;
+        s.radius += s.grow * dt;
+        const fade = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+        const a = Math.max(0, fade * s.alpha);
+
         ctx.save();
-        ctx.strokeStyle = `rgba(255, 255, 255, ${ring.alpha * 0.7})`;
-        ctx.lineWidth = 2.5;
+        const sg = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, s.radius);
+        sg.addColorStop(0, `rgba(255, 255, 255, ${a})`);
+        sg.addColorStop(0.65, `rgba(248, 245, 232, ${a * 0.72})`);
+        sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = sg;
         ctx.beginPath();
-        ctx.ellipse(centerX, baseSushiY + 14, ring.radius, ring.radius * 0.28, 0, 0, Math.PI * 2);
+        ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw chopping block
+      drawChoppingBlock(recoilY, shakeX);
+
+      // Draw cleaver blade motion streak on strike
+      if (t >= 0.46 && t <= 0.58) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(pivotX, pivotY, 155, Math.PI + 0.08, Math.PI + 0.65);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Update & draw soy sauce splash droplets
-      for (let i = drops.length - 1; i >= 0; i--) {
-        const d = drops[i];
-        d.life += dt;
-        if (d.life >= d.maxLife) {
-          drops.splice(i, 1);
+      // Draw cleaver
+      drawCleaver(angleRad, liftY);
+
+      // Update & draw crisp impact sparks
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        sp.life += dt;
+        if (sp.life >= sp.maxLife) {
+          sparks.splice(i, 1);
           continue;
         }
-        d.vy += 520 * dt; // gravity
-        d.x += d.vx * dt;
-        d.y += d.vy * dt;
-        const progress = d.life / d.maxLife;
-        const alpha = (1 - progress) * d.alpha;
-        const angle = Math.atan2(d.vy, d.vx);
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vy += 320 * dt;
+        const a = 1 - sp.life / sp.maxLife;
+        const ang = Math.atan2(sp.vy, sp.vx);
 
         ctx.save();
-        ctx.translate(d.x, d.y);
-        ctx.rotate(angle);
-        // Glossy deep dark soy sauce droplet
-        ctx.fillStyle = `rgba(42, 17, 10, ${alpha})`;
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(ang);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${a})`;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.ellipse(0, 0, d.radius * d.stretch, d.radius * 0.78, 0, 0, Math.PI * 2);
-        ctx.fill();
-        // Tiny warm amber edge highlight
-        ctx.fillStyle = `rgba(180, 90, 30, ${alpha * 0.45})`;
-        ctx.beginPath();
-        ctx.ellipse(-d.radius * 0.25, -d.radius * 0.2, d.radius * 0.35, d.radius * 0.22, 0, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(-sp.len, 0);
+        ctx.lineTo(0, 0);
+        ctx.stroke();
         ctx.restore();
       }
-
-      // Dynamic shadow on imaginary table under chopsticks
-      const heightFactor = Math.max(0.25, 1 - (baseSushiY - sushiY) / 145);
-      ctx.fillStyle = `rgba(110, 0, 0, ${0.14 * heightFactor})`;
-      ctx.beginPath();
-      ctx.ellipse(centerX, 204, 34 * heightFactor, 7 * heightFactor, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Back chopstick
-      drawChopstick(false, chopstickDip - 4, topOpen);
-      // Flying / caught sushi piece
-      drawSushiNigiri(centerX - 18, sushiY, sushiAngle, scaleX, scaleY);
-      // Front chopstick
-      drawChopstick(true, chopstickDip, bottomOpen);
 
       rafId = requestAnimationFrame(frame);
     };
 
-    // Initial gentle splash on mount so user immediately sees sauce action
-    spawnSauceSplash();
+    // Initial puff so frame 0 immediately has dynamic smoke energy
+    spawnSmokeBurst();
     rafId = requestAnimationFrame(frame);
 
     return () => cancelAnimationFrame(rafId);
@@ -373,73 +354,42 @@ export function SushiLoader({ mode = 'splash', label }: SushiLoaderProps) {
     <div
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center select-none ${
         isSplash
-          ? 'bg-[#DC1414]'
-          : 'bg-[#DC1414]/92 backdrop-blur-sm animate-fade-in'
+          ? 'bg-[#F5B800]'
+          : 'bg-[#F5B800]/94 backdrop-blur-sm animate-fade-in'
       }`}
       role="status"
       aria-live="polite"
-      aria-label="Sushizza yüklənir"
+      aria-label="Kassap Döner yüklənir"
     >
-      {/* Subtle radial glow matching the circular red logo */}
+      {/* Crisp white-gold radial spotlight */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 42%, rgba(255,95,70,0.45) 0%, rgba(220,20,20,0) 58%)',
+            'radial-gradient(circle at 50% 44%, rgba(255,255,255,0.52) 0%, rgba(245,184,0,0) 62%)',
         }}
       />
 
       <div className="relative flex flex-col items-center px-6">
-        {/* 2 Chopsticks tossing sushi + soy sauce splash canvas */}
+        {/* Animated Kassap Döner cleaver raising, chopping, and puffing smoke */}
         <canvas
           ref={canvasRef}
-          className="h-[220px] w-[310px] sm:h-[240px] sm:w-[340px]"
+          className="h-[235px] w-[325px] sm:h-[260px] sm:w-[360px]"
           aria-hidden="true"
         />
 
-        {/* Exact logo-inspired Sushizza script wordmark */}
-        <div className="-mt-6 flex flex-col items-center">
-          <svg
-            viewBox="0 0 380 120"
-            className="h-auto w-[260px] sm:w-[320px] drop-shadow-[0_10px_22px_rgba(90,0,0,0.28)]"
-            aria-label="Sushizza"
-          >
-            <g transform="rotate(-6 190 58)">
-              <text
-                x="190"
-                y="74"
-                textAnchor="middle"
-                fontFamily="'Lobster Two', cursive"
-                fontWeight="700"
-                fontStyle="italic"
-                fontSize="86"
-                fill="#DC1414"
-                stroke="#FFFFFF"
-                strokeWidth="15"
-                strokeLinejoin="round"
-                paintOrder="stroke fill"
-              >
-                Sushizza
-              </text>
-              {/* Signature brush underline swoosh matching the logo */}
-              <path
-                d="M 62 96 Q 190 80 318 89"
-                fill="none"
-                stroke="#FFFFFF"
-                strokeWidth="14"
-                strokeLinecap="round"
-              />
-              <path
-                d="M 62 96 Q 190 80 318 89"
-                fill="none"
-                stroke="#DC1414"
-                strokeWidth="6.5"
-                strokeLinecap="round"
-              />
-            </g>
-          </svg>
+        {/* Official Kassap Döner logo signboard */}
+        <div className="-mt-2 flex flex-col items-center">
+          <div className="aspect-[2.35/1] w-[220px] overflow-hidden rounded-2xl bg-white shadow-2xl shadow-black/25 ring-4 ring-white sm:w-[270px]">
+            <img
+              src="/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg"
+              alt="Kassap Döner"
+              referrerPolicy="no-referrer"
+              className="h-full w-full scale-[1.06] object-cover object-center"
+            />
+          </div>
           {label ? (
-            <p className="mt-2 text-sm font-medium tracking-wide text-white/95">{label}</p>
+            <p className="mt-3 text-sm font-bold tracking-wide text-[#161618]">{label}</p>
           ) : null}
         </div>
       </div>

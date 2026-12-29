@@ -55,8 +55,15 @@ function formatDateAz(date: Date): string {
   return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()} · ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export function formatPhoneAz(raw: string): string {
+  const d = raw.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('994')) {
+    return `+${d.slice(0, 3)} ${d.slice(3, 5)} ${d.slice(5, 8)} ${d.slice(8, 10)} ${d.slice(10, 12)}`;
+  }
+  return d ? `+${d}` : '+994 60 665 55 55';
+}
+
 export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
-  // Ensure webfonts are loaded before drawing receipt text
   if (document.fonts && document.fonts.ready) {
     try {
       await document.fonts.ready;
@@ -69,7 +76,6 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   const padX = 56;
   const contentW = width - padX * 2;
 
-  // Measure dynamic height with a temporary canvas context
   const probeCanvas = document.createElement('canvas');
   const pCtx = probeCanvas.getContext('2d')!;
 
@@ -114,7 +120,7 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
     return { item, titleLines, h };
   });
 
-  const headerH = 260;
+  const headerH = 264;
   const metaH = 92;
   const tableHeaderH = 46;
   const totalsH =
@@ -134,73 +140,90 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, totalHeight);
 
-  // Subtle top red border frame accent
-  ctx.fillStyle = '#DC1414';
+  // Golden yellow Kassap Döner header band
+  ctx.fillStyle = '#F5B800';
   ctx.fillRect(0, 0, width, headerH);
 
-  // Soft radial highlight on header
-  const grad = ctx.createRadialGradient(width / 2, 100, 10, width / 2, 110, 420);
-  grad.addColorStop(0, 'rgba(255, 110, 90, 0.35)');
-  grad.addColorStop(1, 'rgba(220, 20, 20, 0)');
+  // Soft white-gold spotlight on header
+  const grad = ctx.createRadialGradient(width / 2, 100, 10, width / 2, 110, 440);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
+  grad.addColorStop(1, 'rgba(245, 184, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, headerH);
 
-  // Draw circular Sushizza logo
+  // Draw Kassap Döner logo signboard cleanly inside white framed card
   const logoImg = await loadImage(input.logoUrl);
-  const logoCenterX = width / 2;
-  const logoCenterY = 98;
-  const logoRadius = 62;
+  const logoBoxW = 320;
+  const logoBoxH = 132;
+  const logoBoxX = (width - logoBoxW) / 2;
+  const logoBoxY = 34;
 
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(logoCenterX, logoCenterY, logoRadius + 5, 0, Math.PI * 2);
   ctx.fillStyle = '#FFFFFF';
+  ctx.shadowColor = 'rgba(22, 22, 24, 0.22)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  ctx.beginPath();
+  ctx.roundRect(logoBoxX, logoBoxY, logoBoxW, logoBoxH, 20);
   ctx.fill();
   ctx.restore();
 
   if (logoImg) {
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(logoCenterX, logoCenterY, logoRadius, 0, Math.PI * 2);
-    ctx.clip();
+    const pad = 10;
+    const availW = logoBoxW - pad * 2;
+    const availH = logoBoxH - pad * 2;
+    const natRatio = logoImg.width / Math.max(1, logoImg.height);
+    const isSquareWhiteLogo = natRatio >= 0.85 && natRatio <= 1.18;
+    const sx = 0;
+    const sy = isSquareWhiteLogo ? logoImg.height * 0.28 : 0;
+    const sw = logoImg.width;
+    const sh = isSquareWhiteLogo ? logoImg.height * 0.44 : logoImg.height;
+    const ratio = sw / Math.max(1, sh);
+    let drawW = availW;
+    let drawH = drawW / ratio;
+    if (drawH > availH) {
+      drawH = availH;
+      drawW = drawH * ratio;
+    }
     ctx.drawImage(
       logoImg,
-      logoCenterX - logoRadius,
-      logoCenterY - logoRadius,
-      logoRadius * 2,
-      logoRadius * 2
+      sx,
+      sy,
+      sw,
+      sh,
+      width / 2 - drawW / 2,
+      logoBoxY + (logoBoxH - drawH) / 2,
+      drawW,
+      drawH
     );
     ctx.restore();
   } else {
     ctx.save();
+    ctx.fillStyle = '#161618';
     ctx.beginPath();
-    ctx.arc(logoCenterX, logoCenterY, logoRadius, 0, Math.PI * 2);
-    ctx.fillStyle = '#DC1414';
+    ctx.roundRect(logoBoxX + 12, logoBoxY + 18, logoBoxW - 24, logoBoxH - 36, 14);
     ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'italic 700 30px "Lobster Two", cursive';
+    ctx.font = '800 38px "Outfit", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Sushizza', logoCenterX, logoCenterY);
+    ctx.fillStyle = '#FFC400';
+    ctx.fillText('KASSAP DÖNER', width / 2, logoBoxY + logoBoxH / 2);
     ctx.restore();
   }
 
-  // Script brand title inside red header
+  // Brand title & subtitle inside yellow header
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = 'italic 700 52px "Lobster Two", cursive';
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineJoin = 'round';
-  ctx.strokeText('Sushizza', width / 2, 202);
-  ctx.fillStyle = '#DC1414';
-  ctx.fillText('Sushizza', width / 2, 202);
+  ctx.font = '800 36px "Outfit", sans-serif';
+  ctx.fillStyle = '#161618';
+  ctx.fillText('KASSAP DÖNER', width / 2, 200);
 
-  ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.fillText('RƏSMİ SİFARİŞ ÇEKİ', width / 2, 240);
+  ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = 'rgba(22, 22, 24, 0.8)';
+  ctx.fillText('RƏSMİ SİFARİŞ ÇEKİ', width / 2, 234);
 
-  // Serrated edge under red header
+  // Serrated edge under yellow header
   ctx.fillStyle = '#FFFFFF';
   const toothW = 24;
   ctx.beginPath();
@@ -227,7 +250,7 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   y += 30;
   ctx.textAlign = 'left';
   ctx.font = '800 28px "Outfit", sans-serif';
-  ctx.fillStyle = '#DC1414';
+  ctx.fillStyle = '#996A00';
   ctx.fillText(input.orderNumber, padX, y);
   ctx.textAlign = 'right';
   ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
@@ -235,8 +258,8 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   ctx.fillText(formatDateAz(input.createdAt), width - padX, y);
 
   y += 28;
-  // Red hairline divider
-  ctx.strokeStyle = '#F2D0D0';
+  // Soft yellow divider
+  ctx.strokeStyle = '#F5DF99';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(padX, y);
@@ -248,8 +271,8 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
     y += 22;
     const boxY = y;
     const boxH = estimatedCustomerH - 22;
-    ctx.fillStyle = '#FFF5F5';
-    ctx.strokeStyle = '#F5C6C6';
+    ctx.fillStyle = '#FFFBEB';
+    ctx.strokeStyle = '#FDE68A';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(padX, boxY, contentW, boxH, 16);
@@ -260,7 +283,7 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
     for (const row of customerRows) {
       ctx.textAlign = 'left';
       ctx.font = '700 19px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = '#B31212';
+      ctx.fillStyle = '#8A5E00';
       ctx.fillText(`${row.label}:`, padX + 22, cy);
       ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
       ctx.fillStyle = '#18181B';
@@ -276,8 +299,8 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
 
   // Table header
   ctx.textAlign = 'left';
-  ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
-  ctx.fillStyle = '#DC1414';
+  ctx.font = '800 18px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#8A5E00';
   ctx.fillText('MƏHSUL', padX, y + 18);
   ctx.textAlign = 'center';
   ctx.fillText('SAY', width - padX - 165, y + 18);
@@ -285,8 +308,8 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   ctx.fillText('MƏBLƏĞ', width - padX, y + 18);
   y += 38;
 
-  ctx.strokeStyle = '#DC1414';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#F5B800';
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(padX, y);
   ctx.lineTo(width - padX, y);
@@ -319,8 +342,8 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
 
     if (item.selectedAddons.length > 0) {
       ctx.textAlign = 'left';
-      ctx.font = '500 19px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = '#B31212';
+      ctx.font = '600 19px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = '#8A5E00';
       for (const addon of item.selectedAddons) {
         const addonLabel =
           addon.price > 0
@@ -345,7 +368,6 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
 
   y += 24;
 
-  // Subtotal row
   const drawSummaryRow = (label: string, value: string, color = '#18181B', bold = false) => {
     ctx.textAlign = 'left';
     ctx.font = `${bold ? '700' : '500'} 23px "Plus Jakarta Sans", sans-serif`;
@@ -361,35 +383,35 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   drawSummaryRow('Ara cəm', formatAZN(input.subtotal));
 
   if (input.productSavings > 0) {
-    drawSummaryRow('Məhsul endirimi', `-${formatAZN(input.productSavings)}`, '#DC1414');
+    drawSummaryRow('Məhsul endirimi', `-${formatAZN(input.productSavings)}`, '#8A5E00');
   }
 
   if (input.appliedPromo) {
     drawSummaryRow(
       `Promo kod (${input.appliedPromo.code})`,
       `-${formatAZN(input.appliedPromo.discountAmount)}`,
-      '#DC1414',
+      '#8A5E00',
       true
     );
   }
 
   y += 10;
 
-  // Bold red final total banner
-  ctx.fillStyle = '#DC1414';
+  // Bold yellow & charcoal final total banner
+  ctx.fillStyle = '#F5B800';
   ctx.beginPath();
   ctx.roundRect(padX, y, contentW, 82, 18);
   ctx.fill();
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
-  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 26px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#161618';
   ctx.fillText('YEKUN MƏBLƏĞ', padX + 28, y + 41);
 
   ctx.textAlign = 'right';
   ctx.font = '800 38px "Outfit", sans-serif';
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = '#161618';
   ctx.fillText(formatAZN(input.finalTotal), width - padX - 28, y + 41);
 
   y += 116;
@@ -401,17 +423,17 @@ export async function generateReceiptPng(input: ReceiptInput): Promise<string> {
   ctx.fillStyle = '#18181B';
   ctx.fillText('Sifarişiniz üçün təşəkkür edirik!', width / 2, y + 20);
 
-  ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
-  ctx.fillStyle = '#DC1414';
+  ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#8A5E00';
   ctx.fillText(
-    `WhatsApp: +${input.whatsappNumber.slice(0, 3)} ${input.whatsappNumber.slice(3, 5)} ${input.whatsappNumber.slice(5, 8)} ${input.whatsappNumber.slice(8, 10)} ${input.whatsappNumber.slice(10)}`,
+    `WhatsApp: ${formatPhoneAz(input.whatsappNumber)}`,
     width / 2,
     y + 54
   );
 
-  // Decorative bottom red band with serrated edge
+  // Decorative bottom yellow band with serrated edge
   const bottomBarH = 32;
-  ctx.fillStyle = '#DC1414';
+  ctx.fillStyle = '#F5B800';
   ctx.fillRect(0, totalHeight - bottomBarH, width, bottomBarH);
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
@@ -433,7 +455,7 @@ export function buildWhatsAppOrderMessage(
   receiptLink?: string
 ): string {
   const lines: string[] = [];
-  lines.push('🍣 *SUSHIZZA — YENİ SİFARİŞ* 🍕');
+  lines.push('🥙 *KASSAP DÖNER — YENİ SİFARİŞ* 🔥');
   lines.push('━━━━━━━━━━━━━━━━━━');
   lines.push(`📋 *Sifariş №:* ${input.orderNumber}`);
   lines.push(`🕒 *Tarix:* ${formatDateAz(input.createdAt)}`);
