@@ -25,6 +25,14 @@ create table if not exists public.products (
   created_at timestamptz not null default now()
 );
 
+-- Upgrade existing products tables created with an older column layout
+alter table public.products add column if not exists category text not null default 'Digər';
+alter table public.products add column if not exists discount_type text not null default 'none';
+alter table public.products add column if not exists discount_value numeric(10, 2) not null default 0;
+alter table public.products add column if not exists ingredients text not null default '';
+alter table public.products add column if not exists image_url text not null default '';
+alter table public.products add column if not exists addons jsonb not null default '[]'::jsonb;
+
 -- 3. Banners
 create table if not exists public.banners (
   id text primary key,

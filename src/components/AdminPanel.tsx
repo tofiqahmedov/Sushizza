@@ -46,7 +46,7 @@ interface AdminPanelProps {
 
 type AdminTab = 'products' | 'banners' | 'promos' | 'settings';
 
-const CATEGORY_PRESETS = ['Dönər', 'Dürüm', 'İçkilər', 'Souslar', 'Set', 'Suşi', 'Pizza'];
+const CATEGORY_PRESETS = ['Ət dönər', 'Toyuq dönər', 'Sərin içkilər', 'Dürüm', 'Souslar', 'Set'];
 
 export function AdminPanel({
   token,
@@ -61,7 +61,7 @@ export function AdminPanel({
   // --- Product Form State ---
   const [editingProdId, setEditingProdId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
-  const [prodCategory, setProdCategory] = useState('Dönər');
+  const [prodCategory, setProdCategory] = useState('Ət dönər');
   const [prodPrice, setProdPrice] = useState('');
   const [prodDiscountType, setProdDiscountType] = useState<'none' | 'percent' | 'fixed'>('none');
   const [prodDiscountValue, setProdDiscountValue] = useState('');
@@ -103,7 +103,7 @@ export function AdminPanel({
   const resetProductForm = () => {
     setEditingProdId(null);
     setProdName('');
-    setProdCategory('Dönər');
+    setProdCategory('Ət dönər');
     setProdPrice('');
     setProdDiscountType('none');
     setProdDiscountValue('');

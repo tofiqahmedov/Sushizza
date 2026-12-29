@@ -19,15 +19,22 @@ import {
   dbDeleteProduct,
   dbDeletePromo,
   dbReorderBanners,
+  dbReplaceStarterCatalog,
   dbUpdateSettings,
   dbUpsertBanner,
   dbUpsertProduct,
   dbUpsertPromo,
   ensureSupabaseSeeded,
+  inspectSupabaseColumns,
   isSupabaseConfigured,
   loadSupabaseStore,
   uploadToSupabaseStorage,
 } from './server/supabase.ts';
+import {
+  createKassapCatalogProducts,
+  hasLegacyStarterProducts,
+  LEGACY_STARTER_PRODUCT_IDS,
+} from './server/defaultCatalog.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
@@ -115,75 +122,11 @@ function createInitialStore(): PersistedStore {
         hotspots: [],
       },
     ],
-    products: [
-      {
-        id: 'prod-philadelphia',
-        name: 'Philadelphia Roll',
-        category: 'Suşi',
-        price: 12.5,
-        discountType: 'percent',
-        discountValue: 15,
-        ingredients: 'Təzə qızılbalıq, krem pendir, avokado, xiyar, nori, suşi düyüsü',
-        imageUrl: '/src/assets/images/sushi_philadelphia_roll_1798557422499.jpg',
-        addons: [
-          { id: 'add-phi-1', name: 'Əlavə soya sousu', price: 0.5 },
-          { id: 'add-phi-2', name: 'Vasabi + zəncəfil', price: 0.8 },
-          { id: 'add-phi-3', name: 'Acılı sous', price: 0.5 },
-        ],
-        createdAt: now,
-      },
-      {
-        id: 'prod-pepperoni',
-        name: 'Pepperoni Pizza',
-        category: 'Pizza',
-        price: 14.0,
-        discountType: 'none',
-        discountValue: 0,
-        ingredients: 'Xırtıldayan xəmir, pomidor sousu, mozzarella pendiri, pepperoni kolbasası, təzə reyhan',
-        imageUrl: '/src/assets/images/pizza_pepperoni_classic_1798557422192.jpg',
-        addons: [
-          { id: 'add-pep-1', name: 'Əlavə mozzarella', price: 2.0 },
-          { id: 'add-pep-2', name: 'Acılı bibər (jalapeno)', price: 1.0 },
-          { id: 'add-pep-3', name: 'Sarımsaqlı sous', price: 0.7 },
-        ],
-        createdAt: now,
-      },
-      {
-        id: 'prod-dragon',
-        name: 'Dragon Roll',
-        category: 'Suşi',
-        price: 15.0,
-        discountType: 'fixed',
-        discountValue: 2.0,
-        ingredients: 'Krevet tempura, avokado, unagi sousu, küncüt, krem pendir, tobiko',
-        imageUrl: '/src/assets/images/sushi_dragon_roll_1798557423713.jpg',
-        addons: [
-          { id: 'add-drg-1', name: 'Unagi sousu', price: 0.8 },
-          { id: 'add-drg-2', name: 'Acılı mayonez', price: 0.6 },
-        ],
-        createdAt: now,
-      },
-      {
-        id: 'prod-doner',
-        name: 'Toyuq Lavaş Dönər',
-        category: 'Dönər',
-        price: 4.5,
-        discountType: 'none',
-        discountValue: 0,
-        ingredients: 'Lavaş, ədviyyatlı toyuq əti, təzə xiyar, pomidor, kahı, sarımsaqlı sous',
-        imageUrl: '/src/assets/images/doner_lavash_wrap_1798557423610.jpg',
-        addons: [
-          { id: 'add-dnr-1', name: 'Acılı', price: 0.5 },
-          { id: 'add-dnr-2', name: 'Əlavə pendir', price: 0.8 },
-          { id: 'add-dnr-3', name: 'Kartof fri içində', price: 1.0 },
-        ],
-        createdAt: now,
-      },
-    ],
+    products: createKassapCatalogProducts(Date.now()),
     promos: [
       {
         id: 'promo-welcome',
-        code: 'SUSHIZZA10',
+        code: 'KASSAP10',
         discountType: 'percent',
         discountValue: 10,
         minOrderAmount: 15,
@@ -227,20 +170,37 @@ function loadStore(): PersistedStore {
         const migratedPasswordHash = shouldMigratePass
           ? hashPassword(DEFAULT_ADMIN_PASSCODE)
           : parsed.adminPasswordHash;
+        const rawProducts = Array.isArray(parsed.products) ? parsed.products : [];
+        const shouldMigrateCatalog = hasLegacyStarterProducts(rawProducts);
+        const migratedProducts = shouldMigrateCatalog
+          ? [
+              ...rawProducts.filter((p) => !LEGACY_STARTER_PRODUCT_IDS.has(p.id)),
+              ...createKassapCatalogProducts(Date.now()),
+            ]
+          : rawProducts;
+        const migratedPromos = Array.isArray(parsed.promos)
+          ? parsed.promos.map((pr) =>
+              pr.id === 'promo-welcome' && pr.code === 'SUSHIZZA10'
+                ? { ...pr, code: 'KASSAP10' }
+                : pr
+            )
+          : [];
         const migratedStore: PersistedStore = {
           adminPasswordHash: migratedPasswordHash,
           profileImageUrl: migratedProf,
           whatsappNumber: migratedWa,
           splashSettings: normalizeSplashSettings(parsed.splashSettings),
           banners: migratedBanners,
-          products: Array.isArray(parsed.products) ? parsed.products : [],
-          promos: Array.isArray(parsed.promos) ? parsed.promos : [],
+          products: migratedProducts,
+          promos: migratedPromos,
         };
         if (
           shouldMigratePass ||
+          shouldMigrateCatalog ||
           migratedProf !== rawProf ||
           migratedWa !== rawWa ||
-          JSON.stringify(migratedBanners) !== JSON.stringify(parsed.banners || [])
+          JSON.stringify(migratedBanners) !== JSON.stringify(parsed.banners || []) ||
+          JSON.stringify(migratedPromos) !== JSON.stringify(parsed.promos || [])
         ) {
           saveStore(migratedStore);
         }
@@ -283,6 +243,24 @@ async function migrateLegacyPasswordInSupabase(): Promise<void> {
   }
 }
 
+async function migrateLegacyCatalogInSupabase(): Promise<void> {
+  if (!usingSupabase) return;
+  if (!hasLegacyStarterProducts(store.products)) return;
+  const legacyIds = Array.from(LEGACY_STARTER_PRODUCT_IDS);
+  const customProducts = store.products.filter((p) => !LEGACY_STARTER_PRODUCT_IDS.has(p.id));
+  const kassapSeed = createKassapCatalogProducts(Date.now());
+  try {
+    await dbReplaceStarterCatalog(legacyIds, kassapSeed);
+    store.products = [...customProducts, ...kassapSeed];
+    console.log('[Store] Migrated legacy starter menu to 33 Kassap Döner products in Supabase');
+  } catch (err) {
+    console.warn(
+      '[Store] Failed to migrate starter catalog in Supabase:',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
 async function tryConnectSupabase(seedSource: PersistedStore): Promise<boolean> {
   if (!isSupabaseConfigured) return false;
   lastSupabaseProbeAt = Date.now();
@@ -302,6 +280,7 @@ async function tryConnectSupabase(seedSource: PersistedStore): Promise<boolean> 
     usingSupabase = true;
     supabaseSchemaMissingLogged = false;
     await migrateLegacyPasswordInSupabase();
+    await migrateLegacyCatalogInSupabase();
     console.log('[Store] Connected to Supabase PostgreSQL & Storage');
     return true;
   } catch (err) {
@@ -349,6 +328,7 @@ async function refreshStoreIfSupabase(): Promise<void> {
   try {
     store = await loadSupabaseStore();
     await migrateLegacyPasswordInSupabase();
+    await migrateLegacyCatalogInSupabase();
   } catch (err) {
     console.warn('[Store] Supabase refresh warning:', err instanceof Error ? err.message : err);
   }
@@ -380,6 +360,7 @@ async function ensureFreshStoreForWrite(): Promise<void> {
   }
   store = await loadSupabaseStore();
   await migrateLegacyPasswordInSupabase();
+  await migrateLegacyCatalogInSupabase();
 }
 
 function setNoCacheHeaders(res: Response): void {
@@ -1066,6 +1047,20 @@ export function createApiApp() {
     await refreshStoreIfSupabase();
     setNoCacheHeaders(res);
     res.json(getAdminStore());
+  });
+
+  app.get('/api/admin/schema-check', requireAdmin, async (_req, res) => {
+    setNoCacheHeaders(res);
+    if (!isSupabaseConfigured) {
+      res.json({ mode: 'local', missing: {} });
+      return;
+    }
+    try {
+      const result = await inspectSupabaseColumns();
+      res.json({ mode: 'supabase', ...result });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Schema check failed' });
+    }
   });
 
   // Admin settings (profile photo, WhatsApp number, splash timing, password)

@@ -47,6 +47,9 @@ function getClient(): SupabaseClient {
         persistSession: false,
         autoRefreshToken: false,
       },
+      global: {
+        fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }),
+      },
     });
   }
   return cachedClient;
@@ -100,23 +103,216 @@ function encodeProductImages(product: Product): string {
   return JSON.stringify(list);
 }
 
+interface LegacyProductMeta {
+  _kassapMeta?: number;
+  category?: string;
+  discountType?: 'none' | 'percent' | 'fixed';
+  discountValue?: number;
+  imageUrl?: string;
+  imageUrls?: string[];
+  addons?: ProductAddon[];
+}
+
+function parseLegacyProductMeta(rawOptions: unknown): LegacyProductMeta | null {
+  const tryObject = (val: unknown): LegacyProductMeta | null => {
+    if (!val) return null;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed.startsWith('{')) return null;
+      try {
+        const parsed = JSON.parse(trimmed) as LegacyProductMeta;
+        return parsed && typeof parsed === 'object' && parsed._kassapMeta ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as LegacyProductMeta;
+      return obj._kassapMeta ? obj : null;
+    }
+    return null;
+  };
+
+  const direct = tryObject(rawOptions);
+  if (direct) return direct;
+  if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+    return tryObject(rawOptions[0]);
+  }
+  return null;
+}
+
+interface ProductsColumnCapabilities {
+  checkedAt: number;
+  hasCategory: boolean;
+  hasDiscountType: boolean;
+  hasDiscountValue: boolean;
+  hasDiscountPercent: boolean;
+  hasIngredients: boolean;
+  hasImageUrl: boolean;
+  hasImageUrls: boolean;
+  hasAddons: boolean;
+  hasOptions: boolean;
+  optionsIsArray: boolean;
+}
+
+const DEFAULT_CANONICAL_CAPS: ProductsColumnCapabilities = {
+  checkedAt: 0,
+  hasCategory: true,
+  hasDiscountType: true,
+  hasDiscountValue: true,
+  hasDiscountPercent: false,
+  hasIngredients: true,
+  hasImageUrl: true,
+  hasImageUrls: false,
+  hasAddons: true,
+  hasOptions: false,
+  optionsIsArray: false,
+};
+
+let cachedProductCaps: ProductsColumnCapabilities | null = null;
+const PRODUCT_CAPS_TTL_MS = 30_000;
+
+async function getProductCapabilities(forceRefresh = false): Promise<ProductsColumnCapabilities> {
+  if (!forceRefresh && cachedProductCaps && Date.now() - cachedProductCaps.checkedAt < PRODUCT_CAPS_TTL_MS) {
+    return cachedProductCaps;
+  }
+  try {
+    const specRes = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/`, {
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        Accept: 'application/openapi+json',
+      },
+      cache: 'no-store',
+    });
+    if (specRes.ok) {
+      const spec = (await specRes.json()) as {
+        definitions?: {
+          products?: {
+            properties?: Record<string, { type?: string; format?: string }>;
+          };
+        };
+      };
+      const props = spec.definitions?.products?.properties;
+      if (props) {
+        const has = (name: string) => Object.prototype.hasOwnProperty.call(props, name);
+        const optionsProp = props.options;
+        const caps: ProductsColumnCapabilities = {
+          checkedAt: Date.now(),
+          hasCategory: has('category'),
+          hasDiscountType: has('discount_type'),
+          hasDiscountValue: has('discount_value'),
+          hasDiscountPercent: has('discount_percent'),
+          hasIngredients: has('ingredients'),
+          hasImageUrl: has('image_url'),
+          hasImageUrls: has('image_urls'),
+          hasAddons: has('addons'),
+          hasOptions: has('options'),
+          optionsIsArray: optionsProp?.type === 'array' || String(optionsProp?.format || '').endsWith('[]'),
+        };
+        cachedProductCaps = caps;
+        return caps;
+      }
+    }
+  } catch {
+    // fall through to canonical default
+  }
+  return { ...DEFAULT_CANONICAL_CAPS, checkedAt: Date.now() };
+}
+
+function buildProductRow(product: Product, caps: ProductsColumnCapabilities): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    id: product.id,
+    name: product.name,
+    price: product.price,
+    created_at: product.createdAt,
+  };
+  if (caps.hasIngredients) row.ingredients = product.ingredients || '';
+  if (caps.hasCategory) row.category = product.category;
+  if (caps.hasDiscountType) row.discount_type = product.discountType || 'none';
+  if (caps.hasDiscountValue) row.discount_value = product.discountValue || 0;
+  if (caps.hasDiscountPercent) {
+    row.discount_percent = product.discountType === 'percent' ? Math.max(0, Math.min(100, Number(product.discountValue) || 0)) : 0;
+  }
+  const encodedImages = encodeProductImages(product);
+  const imageList = Array.isArray(product.imageUrls)
+    ? product.imageUrls.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean).slice(0, 5)
+    : product.imageUrl && product.imageUrl.trim()
+      ? [product.imageUrl.trim()]
+      : [];
+  if (caps.hasImageUrl) row.image_url = encodedImages;
+  if (caps.hasImageUrls) row.image_urls = imageList;
+  if (caps.hasAddons) row.addons = product.addons;
+
+  const missingCanonical = !caps.hasCategory || !caps.hasImageUrl || !caps.hasAddons || !caps.hasDiscountType || !caps.hasDiscountValue;
+  if (missingCanonical && caps.hasOptions) {
+    const meta: LegacyProductMeta = {
+      _kassapMeta: 1,
+      category: product.category,
+      discountType: product.discountType || 'none',
+      discountValue: product.discountValue || 0,
+      imageUrl: imageList[0] || '',
+      imageUrls: imageList,
+      addons: Array.isArray(product.addons) ? product.addons : [],
+    };
+    row.options = caps.optionsIsArray ? [JSON.stringify(meta)] : meta;
+  }
+  return row;
+}
+
 function mapProductRow(row: Record<string, unknown>): Product {
-  const discountType =
-    row.discount_type === 'percent' || row.discount_type === 'fixed'
-      ? row.discount_type
-      : 'none';
-  const imageUrls = decodeProductImages(row.image_url, row.image_urls);
+  const meta = parseLegacyProductMeta(row.options);
+  const rawDiscountType = row.discount_type;
+  let discountType: 'none' | 'percent' | 'fixed' =
+    rawDiscountType === 'percent' || rawDiscountType === 'fixed'
+      ? rawDiscountType
+      : rawDiscountType === 'none'
+        ? 'none'
+        : meta?.discountType === 'percent' || meta?.discountType === 'fixed'
+          ? meta.discountType
+          : toNumber(row.discount_percent, 0) > 0
+            ? 'percent'
+            : 'none';
+  let discountValue =
+    row.discount_value !== undefined
+      ? toNumber(row.discount_value, 0)
+      : meta?.discountValue !== undefined
+        ? toNumber(meta.discountValue, 0)
+        : toNumber(row.discount_percent, 0);
+  if (discountType === 'none') discountValue = 0;
+
+  let imageUrls = decodeProductImages(row.image_url, row.image_urls);
+  if (imageUrls.length === 0 && meta) {
+    if (Array.isArray(meta.imageUrls) && meta.imageUrls.length > 0) {
+      imageUrls = meta.imageUrls.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean).slice(0, 5);
+    } else if (typeof meta.imageUrl === 'string' && meta.imageUrl.trim()) {
+      imageUrls = [meta.imageUrl.trim()];
+    }
+  }
+
+  const rawCategory = typeof row.category === 'string' ? row.category.trim() : '';
+  const category =
+    rawCategory && !(rawCategory === 'Digər' && meta?.category && meta.category !== 'Digər')
+      ? rawCategory
+      : meta?.category?.trim() || rawCategory || 'Digər';
+
+  const addons = Array.isArray(row.addons)
+    ? (row.addons as ProductAddon[])
+    : Array.isArray(meta?.addons)
+      ? meta.addons
+      : [];
+
   return {
     id: String(row.id),
     name: String(row.name || ''),
-    category: String(row.category || 'Digər'),
+    category,
     price: toNumber(row.price, 0),
     discountType,
-    discountValue: toNumber(row.discount_value, 0),
+    discountValue,
     ingredients: typeof row.ingredients === 'string' ? row.ingredients : '',
     imageUrl: imageUrls[0] || '',
     imageUrls,
-    addons: Array.isArray(row.addons) ? (row.addons as ProductAddon[]) : [],
+    addons,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -158,6 +354,56 @@ export function isMissingTableError(err: { code?: string; message?: string } | n
   );
 }
 
+export async function inspectSupabaseColumns(): Promise<{
+  missing: Record<string, string[]>;
+  actual: Record<string, string[]>;
+}> {
+  const supabase = getClient();
+  const expected: Record<string, string[]> = {
+    store_settings: ['id', 'admin_password_hash', 'profile_image_url', 'whatsapp_number', 'splash_settings', 'updated_at'],
+    products: ['id', 'name', 'category', 'price', 'discount_type', 'discount_value', 'ingredients', 'image_url', 'addons', 'created_at'],
+    banners: ['id', 'media_type', 'media_url', 'title', 'duration_seconds', 'trim_start', 'trim_end', 'hotspots', 'sort_order', 'created_at'],
+    promos: ['id', 'code', 'discount_type', 'discount_value', 'min_order_amount', 'max_order_amount', 'max_discount_amount', 'active', 'created_at'],
+  };
+  const missing: Record<string, string[]> = {};
+  const actual: Record<string, string[]> = {};
+
+  for (const [table, cols] of Object.entries(expected)) {
+    const missCols: string[] = [];
+    for (const col of cols) {
+      const { error } = await supabase.from(table).select(col).limit(0);
+      if (error && /column .* does not exist|could not find the .* column/i.test(error.message || '')) {
+        missCols.push(col);
+      }
+    }
+    if (missCols.length > 0) missing[table] = missCols;
+  }
+
+  try {
+    const specRes = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/`, {
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        Accept: 'application/openapi+json',
+      },
+      cache: 'no-store',
+    });
+    if (specRes.ok) {
+      const spec = (await specRes.json()) as {
+        definitions?: Record<string, { properties?: Record<string, unknown> }>;
+      };
+      for (const table of Object.keys(expected)) {
+        const props = spec.definitions?.[table]?.properties;
+        if (props) actual[table] = Object.keys(props);
+      }
+    }
+  } catch {
+    // ignore OpenAPI probe failure
+  }
+
+  return { missing, actual };
+}
+
 export async function ensureSupabaseSeeded(
   initial: SupabaseStoreSnapshot
 ): Promise<'ready' | 'missing_schema'> {
@@ -190,19 +436,9 @@ export async function ensureSupabaseSeeded(
   }
 
   if (initial.products.length > 0) {
+    const caps = await getProductCapabilities(true);
     const { error: prodErr } = await supabase.from('products').upsert(
-      initial.products.map((p) => ({
-        id: p.id,
-        name: p.name,
-        category: p.category,
-        price: p.price,
-        discount_type: p.discountType || 'none',
-        discount_value: p.discountValue || 0,
-        ingredients: p.ingredients || '',
-        image_url: p.imageUrl,
-        addons: p.addons,
-        created_at: p.createdAt,
-      })),
+      initial.products.map((p) => buildProductRow(p, caps)),
       { onConflict: 'id' }
     );
     if (prodErr) console.error('[Supabase] seed products failed:', prodErr.message);
@@ -363,30 +599,26 @@ export async function dbUpdateSettings(patch: {
   const { error } = await supabase.from('store_settings').update(updateObj).eq('id', 1);
   if (error) {
     console.error('[Supabase] update settings failed:', error.message);
-    throw new Error('Ayarlar saxlanılmadı');
+    throw new Error(`Ayarlar saxlanılmadı: ${error.message}`);
   }
 }
 
 export async function dbUpsertProduct(product: Product): Promise<void> {
   const supabase = getClient();
-  const { error } = await supabase.from('products').upsert(
-    {
-      id: product.id,
-      name: product.name,
-      category: product.category,
-      price: product.price,
-      discount_type: product.discountType || 'none',
-      discount_value: product.discountValue || 0,
-      ingredients: product.ingredients || '',
-      image_url: encodeProductImages(product),
-      addons: product.addons,
-      created_at: product.createdAt,
-    },
-    { onConflict: 'id' }
-  );
+  let caps = await getProductCapabilities();
+  let { error } = await supabase
+    .from('products')
+    .upsert(buildProductRow(product, caps), { onConflict: 'id' });
+  if (error && /could not find the .* column|column .* does not exist/i.test(error.message || '')) {
+    caps = await getProductCapabilities(true);
+    const retry = await supabase
+      .from('products')
+      .upsert(buildProductRow(product, caps), { onConflict: 'id' });
+    error = retry.error;
+  }
   if (error) {
     console.error('[Supabase] upsert product failed:', error.message);
-    throw new Error('Məhsul yadda saxlanılmadı');
+    throw new Error(`Məhsul yadda saxlanılmadı: ${error.message}`);
   }
 }
 
@@ -395,7 +627,44 @@ export async function dbDeleteProduct(id: string): Promise<void> {
   const { error } = await supabase.from('products').delete().eq('id', id);
   if (error) {
     console.error('[Supabase] delete product failed:', error.message);
-    throw new Error('Məhsul silinmədi');
+    throw new Error(`Məhsul silinmədi: ${error.message}`);
+  }
+}
+
+export async function dbReplaceStarterCatalog(
+  legacyIds: string[],
+  nextProducts: Product[]
+): Promise<void> {
+  const supabase = getClient();
+  if (legacyIds.length > 0) {
+    const { error: delErr } = await supabase.from('products').delete().in('id', legacyIds);
+    if (delErr) {
+      console.error('[Supabase] delete legacy products failed:', delErr.message);
+      throw new Error(`Köhnə nümunə məhsullar silinmədi: ${delErr.message}`);
+    }
+  }
+  if (nextProducts.length > 0) {
+    let caps = await getProductCapabilities();
+    let { error: upErr } = await supabase
+      .from('products')
+      .upsert(
+        nextProducts.map((product) => buildProductRow(product, caps)),
+        { onConflict: 'id' }
+      );
+    if (upErr && /could not find the .* column|column .* does not exist/i.test(upErr.message || '')) {
+      caps = await getProductCapabilities(true);
+      const retry = await supabase
+        .from('products')
+        .upsert(
+          nextProducts.map((product) => buildProductRow(product, caps)),
+          { onConflict: 'id' }
+        );
+      upErr = retry.error;
+    }
+    if (upErr) {
+      console.error('[Supabase] seed Kassap catalog failed:', upErr.message);
+      throw new Error(`Kassap Döner menyusu yazılmadı: ${upErr.message}`);
+    }
   }
 }
 
@@ -417,7 +686,7 @@ export async function dbUpsertBanner(banner: BannerItem): Promise<void> {
   );
   if (error) {
     console.error('[Supabase] upsert banner failed:', error.message);
-    throw new Error('Banner yadda saxlanılmadı');
+    throw new Error(`Banner yadda saxlanılmadı: ${error.message}`);
   }
 }
 
@@ -426,7 +695,7 @@ export async function dbDeleteBanner(id: string): Promise<void> {
   const { error } = await supabase.from('banners').delete().eq('id', id);
   if (error) {
     console.error('[Supabase] delete banner failed:', error.message);
-    throw new Error('Banner silinmədi');
+    throw new Error(`Banner silinmədi: ${error.message}`);
   }
 }
 
@@ -439,7 +708,7 @@ export async function dbReorderBanners(banners: BannerItem[]): Promise<void> {
   const firstErr = results.find((r) => r.error)?.error;
   if (firstErr) {
     console.error('[Supabase] reorder banners failed:', firstErr.message);
-    throw new Error('Banner sıralaması yenilənmədi');
+    throw new Error(`Banner sıralaması yenilənmədi: ${firstErr.message}`);
   }
 }
 
@@ -461,7 +730,7 @@ export async function dbUpsertPromo(promo: PromoCode): Promise<void> {
   );
   if (error) {
     console.error('[Supabase] upsert promo failed:', error.message);
-    throw new Error('Promo kod yadda saxlanılmadı');
+    throw new Error(`Promo kod yadda saxlanılmadı: ${error.message}`);
   }
 }
 
@@ -470,7 +739,7 @@ export async function dbDeletePromo(id: string): Promise<void> {
   const { error } = await supabase.from('promos').delete().eq('id', id);
   if (error) {
     console.error('[Supabase] delete promo failed:', error.message);
-    throw new Error('Promo kod silinmədi');
+    throw new Error(`Promo kod silinmədi: ${error.message}`);
   }
 }
 
