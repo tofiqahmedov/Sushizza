@@ -300,6 +300,9 @@ function sanitizeUrlOrPath(raw: unknown): string {
   const val = raw.trim();
   if (!val) return '';
   if (val.startsWith('/') && !val.startsWith('//')) return val;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(val) && val.length <= 5 * 1024 * 1024) {
+    return val;
+  }
   try {
     const parsed = new URL(val);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
@@ -309,6 +312,20 @@ function sanitizeUrlOrPath(raw: unknown): string {
     return '';
   }
   return '';
+}
+
+function sanitizeProductImages(imageUrlsRaw: unknown, imageUrlRaw: unknown): string[] {
+  const candidates: string[] = [];
+  if (Array.isArray(imageUrlsRaw)) {
+    for (const item of imageUrlsRaw) {
+      const cleaned = sanitizeUrlOrPath(item);
+      if (cleaned) candidates.push(cleaned);
+    }
+  } else if (typeof imageUrlRaw === 'string') {
+    const cleaned = sanitizeUrlOrPath(imageUrlRaw);
+    if (cleaned) candidates.push(cleaned);
+  }
+  return Array.from(new Set(candidates)).slice(0, 5);
 }
 
 function sanitizeHotspots(input: unknown): BannerHotspot[] {
@@ -647,8 +664,50 @@ export function createApiApp() {
     }
   );
 
-  // JSON parser for API routes (large enough for base64 receipt PNG)
-  app.use('/api', express.json({ limit: '10mb' }));
+  // JSON parser for API routes (large enough for compressed images and receipt PNGs)
+  app.use('/api', express.json({ limit: '12mb' }));
+
+  // Reliable JSON base64 image upload (works cleanly on both Express and Vercel Serverless)
+  app.post('/api/upload-image', requireAdmin, async (req, res) => {
+    try {
+      const dataUrl = typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl.trim() : '';
+      const match = /^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+      if (!match) {
+        res.status(400).json({ error: 'Şəkil formatı dəstəklənmir (JPG, PNG, WEBP, GIF)' });
+        return;
+      }
+      const rawSubtype = match[1].toLowerCase();
+      const ext = rawSubtype === 'jpeg' || rawSubtype === 'jpg' ? 'jpg' : rawSubtype;
+      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+      const buf = Buffer.from(match[2], 'base64');
+      if (buf.length === 0 || buf.length > 10 * 1024 * 1024) {
+        res.status(413).json({ error: 'Şəkil maksimum 10 MB ola bilər' });
+        return;
+      }
+
+      const filename = `${crypto.randomUUID()}.${ext}`;
+      if (usingSupabase) {
+        const publicUrl = await uploadToSupabaseStorage(`uploads/${filename}`, buf, mime);
+        res.json({ url: publicUrl, mediaType: 'image' });
+        return;
+      }
+      // On Vercel without Supabase, return the compressed data URL so images persist across lambdas
+      if (IS_VERCEL) {
+        res.json({ url: dataUrl, mediaType: 'image' });
+        return;
+      }
+      const dest = safeResolveInDir(UPLOADS_DIR, filename);
+      if (!dest) {
+        res.status(400).json({ error: 'Fayl adı etibarsızdır' });
+        return;
+      }
+      fs.writeFileSync(dest, buf);
+      res.json({ url: `/uploads/${filename}`, mediaType: 'image' });
+    } catch (err) {
+      console.error('Image upload error:', err);
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Şəkil yüklənmədi' });
+    }
+  });
 
   // Public store data
   app.get('/api/store', async (_req, res) => {
@@ -850,7 +909,7 @@ export function createApiApp() {
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
     const category = typeof body.category === 'string' ? body.category.trim().slice(0, 60) || 'Digər' : 'Digər';
     const price = Number(body.price);
-    const imageUrl = sanitizeUrlOrPath(body.imageUrl);
+    const imageUrls = sanitizeProductImages(body.imageUrls, body.imageUrl);
     if (!name || !Number.isFinite(price) || price < 0) {
       res.status(400).json({ error: 'Ad və düzgün qiymət daxil edin' });
       return;
@@ -875,7 +934,8 @@ export function createApiApp() {
       discountType,
       discountValue,
       ingredients,
-      imageUrl: imageUrl || DEFAULT_LOGO_URL,
+      imageUrl: imageUrls[0] || '',
+      imageUrls,
       addons: sanitizeAddons(body.addons),
       createdAt: new Date().toISOString(),
     };
@@ -918,8 +978,14 @@ export function createApiApp() {
         : discountType === 'percent'
           ? Math.min(100, Math.max(0, Number(rawDiscount.toFixed(2))))
           : Math.max(0, Number(rawDiscount.toFixed(2)));
-    const imageUrl =
-      body.imageUrl !== undefined ? sanitizeUrlOrPath(body.imageUrl) || existing.imageUrl : existing.imageUrl;
+    const nextImageUrls =
+      body.imageUrls !== undefined || body.imageUrl !== undefined
+        ? sanitizeProductImages(body.imageUrls, body.imageUrl)
+        : Array.isArray(existing.imageUrls)
+          ? existing.imageUrls
+          : existing.imageUrl
+            ? [existing.imageUrl]
+            : [];
     const ingredients =
       body.ingredients !== undefined
         ? typeof body.ingredients === 'string'
@@ -935,7 +1001,8 @@ export function createApiApp() {
       discountType,
       discountValue,
       ingredients,
-      imageUrl,
+      imageUrl: nextImageUrls[0] || '',
+      imageUrls: nextImageUrls,
       addons: body.addons !== undefined ? sanitizeAddons(body.addons) : existing.addons,
     };
     try {

@@ -1,5 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   LogOut,
   Pencil,
   Plus,
@@ -11,6 +13,7 @@ import {
 import {
   formatAZN,
   getDiscountedBasePrice,
+  getProductImages,
   type Product,
   type ProductAddon,
   type PromoCode,
@@ -27,7 +30,9 @@ import {
   updatePromo,
   uploadMediaFile,
 } from '../lib/api.ts';
+import { extractDroppedImageUrls, isImageFile } from '../lib/imageUpload.ts';
 import { BannerEditor } from './BannerEditor.tsx';
+import { SushizzaPlaceholder } from './SushizzaPlaceholder.tsx';
 
 interface AdminPanelProps {
   token: string;
@@ -60,7 +65,7 @@ export function AdminPanel({
   const [prodDiscountType, setProdDiscountType] = useState<'none' | 'percent' | 'fixed'>('none');
   const [prodDiscountValue, setProdDiscountValue] = useState('');
   const [prodIngredients, setProdIngredients] = useState('');
-  const [prodImageUrl, setProdImageUrl] = useState('');
+  const [prodImageUrls, setProdImageUrls] = useState<string[]>([]);
   const [prodAddons, setProdAddons] = useState<ProductAddon[]>([]);
   const [newAddonName, setNewAddonName] = useState('');
   const [newAddonPrice, setNewAddonPrice] = useState('');
@@ -99,7 +104,7 @@ export function AdminPanel({
     setProdDiscountType('none');
     setProdDiscountValue('');
     setProdIngredients('');
-    setProdImageUrl('');
+    setProdImageUrls([]);
     setProdAddons([]);
     setNewAddonName('');
     setNewAddonPrice('');
@@ -114,38 +119,74 @@ export function AdminPanel({
     setProdDiscountType(p.discountType || 'none');
     setProdDiscountValue(p.discountValue ? String(p.discountValue) : '');
     setProdIngredients(p.ingredients || '');
-    setProdImageUrl(p.imageUrl);
+    setProdImageUrls(getProductImages(p));
     setProdAddons(p.addons.map((a) => ({ ...a })));
     setProdMsg(null);
   };
 
-  const handleProductImageUpload = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      setProdMsg({ type: 'err', text: 'Zəhmət olmasa yalnız şəkil faylı seçin' });
+  const handleProductImagesUpload = async (files: File[], droppedUrls: string[] = []) => {
+    const remaining = 5 - prodImageUrls.length;
+    if (remaining <= 0) {
+      setProdMsg({ type: 'err', text: 'Maksimum 5 şəkil əlavə etmək olar' });
       return;
     }
+
+    const validFiles = files.filter(isImageFile).slice(0, remaining);
+    const validUrls = droppedUrls.filter((u) => /^https?:\/\//i.test(u));
+
+    if (validFiles.length === 0 && validUrls.length === 0) {
+      setProdMsg({ type: 'err', text: 'Zəhmət olmasa yalnız şəkil faylı seçin və ya sürükləyin' });
+      return;
+    }
+
     setProdMsg(null);
-    onSetBusyLabel('Şəkil yüklənir...');
-    try {
-      const res = await uploadMediaFile(token, file);
-      setProdImageUrl(res.url);
-    } catch (err) {
-      setProdMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Şəkil yüklənmədi',
-      });
-    } finally {
-      onSetBusyLabel(null);
+    const uploaded: string[] = [];
+    if (validFiles.length > 0) {
+      onSetBusyLabel(validFiles.length > 1 ? 'Şəkillər yüklənir...' : 'Şəkil yüklənir...');
+      try {
+        for (const file of validFiles) {
+          const res = await uploadMediaFile(token, file);
+          uploaded.push(res.url);
+        }
+      } catch (err) {
+        setProdMsg({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'Şəkil yüklənmədi',
+        });
+      } finally {
+        onSetBusyLabel(null);
+      }
+    }
+
+    const combined = [...uploaded, ...validUrls];
+    if (combined.length > 0) {
+      setProdImageUrls((prev) => Array.from(new Set([...prev, ...combined])).slice(0, 5));
     }
   };
 
   const handleProductDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setProdDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void handleProductImageUpload(file);
+    const files = Array.from(e.dataTransfer.files || []);
+    const urls = files.length === 0 ? extractDroppedImageUrls(e) : [];
+    if (files.length > 0 || urls.length > 0) {
+      void handleProductImagesUpload(files, urls);
     }
+  };
+
+  const moveProductImage = (index: number, delta: -1 | 1) => {
+    setProdImageUrls((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const removeProductImage = (index: number) => {
+    setProdImageUrls((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleAddAddon = () => {
@@ -178,7 +219,8 @@ export function AdminPanel({
       discountType: prodDiscountType,
       discountValue: prodDiscountType === 'none' ? 0 : Number(prodDiscountValue) || 0,
       ingredients: prodIngredients.trim(),
-      imageUrl: prodImageUrl || '/assets/aistudio/image_9ed962ab.png',
+      imageUrl: prodImageUrls[0] || '',
+      imageUrls: prodImageUrls.slice(0, 5),
       addons: prodAddons,
     };
     onSetBusyLabel('Məhsul yadda saxlanılır...');
@@ -271,7 +313,7 @@ export function AdminPanel({
 
   // Settings helpers
   const handleProfileUpload = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
+    if (!isImageFile(file)) {
       setSettingsMsg({ type: 'err', text: 'Yalnız şəkil faylı seçin' });
       return;
     }
@@ -433,51 +475,111 @@ export function AdminPanel({
                   ) : null}
                 </div>
 
-                {/* Click or drag-and-drop product image */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setProdDragging(true);
-                  }}
-                  onDragLeave={() => setProdDragging(false)}
-                  onDrop={handleProductDrop}
-                  onClick={() => prodFileInputRef.current?.click()}
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-4 text-center transition-colors sm:flex-row sm:gap-4 sm:text-left ${
-                    prodDragging
-                      ? 'border-[#DC1414] bg-[#FFF2F2]'
-                      : 'border-neutral-300 bg-neutral-50 hover:border-[#DC1414]/60'
-                  }`}
-                >
-                  <input
-                    ref={prodFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleProductImageUpload(f);
-                      e.target.value = '';
-                    }}
-                  />
-                  {prodImageUrl ? (
-                    <img
-                      src={prodImageUrl}
-                      alt="Məhsul şəkli"
-                      className="h-20 w-24 shrink-0 rounded-lg object-cover bg-neutral-100"
-                    />
-                  ) : (
-                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-white text-[#DC1414] shadow-sm">
-                      <Upload className="h-6 w-6" />
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-sm font-semibold text-neutral-900">
-                      Şəkil seçin və ya sürükləyib bura buraxın
-                    </p>
-                    <p className="mt-0.5 text-xs text-neutral-500">
-                      PNG, JPG, WEBP dəstəklənir
-                    </p>
+                {/* Multi-image upload (max 5) via click or drag-and-drop */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-700">
+                      Məhsul şəkilləri (ilk şəkil əsas kimi görünür)
+                    </span>
+                    <span className="text-xs font-semibold tabular-nums text-neutral-500">
+                      {prodImageUrls.length} / 5
+                    </span>
                   </div>
+
+                  {prodImageUrls.length < 5 ? (
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setProdDragging(true);
+                      }}
+                      onDragLeave={() => setProdDragging(false)}
+                      onDrop={handleProductDrop}
+                      onClick={() => prodFileInputRef.current?.click()}
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition-colors sm:flex-row sm:gap-4 sm:text-left ${
+                        prodDragging
+                          ? 'border-[#DC1414] bg-[#FFF2F2]'
+                          : 'border-neutral-300 bg-neutral-50 hover:border-[#DC1414]/60'
+                      }`}
+                    >
+                      <input
+                        ref={prodFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files || []);
+                          if (files.length > 0) void handleProductImagesUpload(files);
+                          e.target.value = '';
+                        }}
+                      />
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-[#DC1414] shadow-sm">
+                        <Upload className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-neutral-900">
+                          Şəkil seçin və ya sürükləyib bura buraxın (max 5)
+                        </p>
+                        <p className="mt-0.5 text-xs text-neutral-500">
+                          Kompüterdən və ya brauzerdən sürükləmək mümkündür · Şəkil olmasa Sushizza yazısı görünəcək
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {prodImageUrls.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                      {prodImageUrls.map((url, idx) => (
+                        <div
+                          key={`${url.slice(0, 32)}-${idx}`}
+                          className="group relative overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100"
+                        >
+                          <img
+                            src={url}
+                            alt={`Məhsul şəkli ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="aspect-[4/3] w-full object-cover"
+                          />
+                          {idx === 0 ? (
+                            <span className="absolute left-1.5 top-1.5 rounded bg-[#DC1414] px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
+                              Əsas
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => removeProductImage(idx)}
+                            aria-label="Şəkli sil"
+                            className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-[#DC1414]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                          <div className="flex items-center justify-between border-t border-neutral-200 bg-white px-1 py-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveProductImage(idx, -1)}
+                              aria-label="Sola"
+                              className="flex h-6 w-6 items-center justify-center rounded text-neutral-600 hover:bg-neutral-100 disabled:opacity-30"
+                            >
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="text-[11px] font-semibold tabular-nums text-neutral-500">
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={idx === prodImageUrls.length - 1}
+                              onClick={() => moveProductImage(idx, 1)}
+                              aria-label="Sağa"
+                              className="flex h-6 w-6 items-center justify-center rounded text-neutral-600 hover:bg-neutral-100 disabled:opacity-30"
+                            >
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -666,16 +768,24 @@ export function AdminPanel({
                   {data.products.map((p) => {
                     const finalP = getDiscountedBasePrice(p);
                     const hasDisc = p.discountType !== 'none' && (p.discountValue || 0) > 0;
+                    const imgs = getProductImages(p);
                     return (
                       <li
                         key={p.id}
                         className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-3"
                       >
-                        <img
-                          src={p.imageUrl}
-                          alt={p.name}
-                          className="h-14 w-16 shrink-0 rounded-lg object-cover bg-neutral-100"
-                        />
+                        <div className="h-14 w-16 shrink-0 overflow-hidden rounded-lg bg-neutral-100">
+                          {imgs.length > 0 ? (
+                            <img
+                              src={imgs[0]}
+                              alt={p.name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <SushizzaPlaceholder compact />
+                          )}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-neutral-900">
                             {p.name}
@@ -692,11 +802,10 @@ export function AdminPanel({
                               </span>
                             ) : null}
                           </p>
-                          {p.addons.length > 0 ? (
-                            <p className="text-[11px] text-neutral-500">
-                              {p.addons.length} alt məhsul
-                            </p>
-                          ) : null}
+                          <p className="text-[11px] text-neutral-500">
+                            {imgs.length > 0 ? `${imgs.length} şəkil` : 'Şəkilsiz'}
+                            {p.addons.length > 0 ? ` · ${p.addons.length} alt məhsul` : ''}
+                          </p>
                         </div>
                         <div className="flex items-center gap-1">
                           <button
@@ -927,7 +1036,15 @@ export function AdminPanel({
                     e.preventDefault();
                     setProfileDragging(false);
                     const f = e.dataTransfer.files?.[0];
-                    if (f) void handleProfileUpload(f);
+                    if (f) {
+                      void handleProfileUpload(f);
+                      return;
+                    }
+                    const droppedUrls = extractDroppedImageUrls(e);
+                    if (droppedUrls.length > 0) {
+                      setProfileImg(droppedUrls[0]);
+                      setSettingsMsg(null);
+                    }
                   }}
                   onClick={() => profileFileInputRef.current?.click()}
                   className={`flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed p-4 transition-colors ${
@@ -950,6 +1067,7 @@ export function AdminPanel({
                   <img
                     src={profileImg || '/assets/aistudio/image_9ed962ab.png'}
                     alt="Profil şəkli"
+                    referrerPolicy="no-referrer"
                     className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-[#DC1414]/25"
                   />
                   <div>

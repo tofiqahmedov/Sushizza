@@ -13,8 +13,20 @@ export interface Product {
   discountValue?: number;
   ingredients?: string;
   imageUrl: string;
+  imageUrls?: string[];
   addons: ProductAddon[];
   createdAt: string;
+}
+
+export function getProductImages(product: Pick<Product, 'imageUrl' | 'imageUrls'>): string[] {
+  const fromArray = Array.isArray(product.imageUrls)
+    ? product.imageUrls.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean)
+    : [];
+  if (fromArray.length > 0) {
+    return Array.from(new Set(fromArray)).slice(0, 5);
+  }
+  const single = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
+  return single ? [single] : [];
 }
 
 export interface BannerHotspot {

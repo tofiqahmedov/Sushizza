@@ -19,6 +19,7 @@ import {
   updateBanner,
   uploadMediaFile,
 } from '../lib/api.ts';
+import { extractDroppedImageUrls, isImageFile } from '../lib/imageUpload.ts';
 
 interface BannerEditorProps {
   token: string;
@@ -91,7 +92,10 @@ export function BannerEditor({
   const handleUploadFile = async (file: File) => {
     setError('');
     setNotice('');
-    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+    const isVid =
+      file.type.startsWith('video/') ||
+      /\.(mp4|webm|mov|m4v)$/i.test(file.name || '');
+    if (!isImageFile(file) && !isVid) {
       setError('Zəhmət olmasa şəkil və ya video faylı seçin');
       return;
     }
@@ -120,6 +124,14 @@ export function BannerEditor({
     const file = e.dataTransfer.files?.[0];
     if (file) {
       void handleUploadFile(file);
+      return;
+    }
+    const urls = extractDroppedImageUrls(e);
+    if (urls.length > 0) {
+      setMediaUrl(urls[0]);
+      setMediaType('image');
+      setDurationSeconds(6);
+      setHotspots([]);
     }
   };
 

@@ -63,11 +63,49 @@ function toNullableNumber(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function decodeProductImages(imageUrlCol: unknown, imageUrlsCol: unknown): string[] {
+  if (Array.isArray(imageUrlsCol)) {
+    const arr = imageUrlsCol
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter(Boolean)
+      .slice(0, 5);
+    if (arr.length > 0) return arr;
+  }
+  const raw = typeof imageUrlCol === 'string' ? imageUrlCol.trim() : '';
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 5);
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [raw];
+}
+
+function encodeProductImages(product: Product): string {
+  const list = Array.isArray(product.imageUrls)
+    ? product.imageUrls.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean).slice(0, 5)
+    : product.imageUrl && product.imageUrl.trim()
+      ? [product.imageUrl.trim()]
+      : [];
+  if (list.length === 0) return '';
+  if (list.length === 1) return list[0];
+  return JSON.stringify(list);
+}
+
 function mapProductRow(row: Record<string, unknown>): Product {
   const discountType =
     row.discount_type === 'percent' || row.discount_type === 'fixed'
       ? row.discount_type
       : 'none';
+  const imageUrls = decodeProductImages(row.image_url, row.image_urls);
   return {
     id: String(row.id),
     name: String(row.name || ''),
@@ -76,7 +114,8 @@ function mapProductRow(row: Record<string, unknown>): Product {
     discountType,
     discountValue: toNumber(row.discount_value, 0),
     ingredients: typeof row.ingredients === 'string' ? row.ingredients : '',
-    imageUrl: String(row.image_url || '/assets/aistudio/image_9ed962ab.png'),
+    imageUrl: imageUrls[0] || '',
+    imageUrls,
     addons: Array.isArray(row.addons) ? (row.addons as ProductAddon[]) : [],
     createdAt: String(row.created_at || new Date().toISOString()),
   };
@@ -292,7 +331,7 @@ export async function dbUpsertProduct(product: Product): Promise<void> {
       discount_type: product.discountType || 'none',
       discount_value: product.discountValue || 0,
       ingredients: product.ingredients || '',
-      image_url: product.imageUrl,
+      image_url: encodeProductImages(product),
       addons: product.addons,
       created_at: product.createdAt,
     },

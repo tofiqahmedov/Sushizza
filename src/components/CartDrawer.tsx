@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import {
   formatAZN,
+  getProductImages,
   type AppliedPromoResult,
   type CartItem,
   type CustomerOrderInfo,
 } from '../../shared/types.ts';
+import { SushizzaPlaceholder } from './SushizzaPlaceholder.tsx';
 import { uploadReceiptImage, validatePromoCode } from '../lib/api.ts';
 import {
   buildWhatsAppOrderMessage,
@@ -315,14 +317,21 @@ export function CartDrawer({
                           a.price > 0 ? `${a.name} (+${formatAZN(a.price)})` : a.name
                         )
                         .join(', ');
+                      const coverImg = getProductImages(item.product)[0] || '';
                       return (
                         <li key={item.cartItemId} className="flex gap-3 py-3.5 first:pt-0">
-                          <img
-                            src={item.product.imageUrl}
-                            alt={item.product.name}
-                            referrerPolicy="no-referrer"
-                            className="h-16 w-16 shrink-0 rounded-xl object-cover bg-neutral-100"
-                          />
+                          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-neutral-100">
+                            {coverImg ? (
+                              <img
+                                src={coverImg}
+                                alt={item.product.name}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <SushizzaPlaceholder compact />
+                            )}
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-start justify-between gap-2">
                               <h3 className="text-sm font-semibold text-neutral-900 leading-snug">

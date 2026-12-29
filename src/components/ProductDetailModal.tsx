@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
-import { Check, Minus, Plus, UtensilsCrossed, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react';
 import {
   formatAZN,
   getDiscountedBasePrice,
+  getProductImages,
   type Product,
   type ProductAddon,
 } from '../../shared/types.ts';
+import { SushizzaPlaceholder } from './SushizzaPlaceholder.tsx';
 
 interface ProductDetailModalProps {
   product: Product;
@@ -20,7 +22,45 @@ export function ProductDetailModal({
 }: ProductDetailModalProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
-  const [imgError, setImgError] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const touchStartX = useRef<number | null>(null);
+
+  const images = useMemo(() => getProductImages(product), [product]);
+  const safeIdx = images.length > 0 ? Math.min(activeIdx, images.length - 1) : 0;
+  const activeUrl = images[safeIdx] || '';
+  const showPlaceholder = !activeUrl || Boolean(failedUrls[activeUrl]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+    setFailedUrls({});
+    setSelectedIds([]);
+    setQuantity(1);
+  }, [product.id]);
+
+  const goPrev = () => {
+    if (images.length <= 1) return;
+    setActiveIdx((prev) => (prev - 1 + images.length) % images.length);
+  };
+
+  const goNext = () => {
+    if (images.length <= 1) return;
+    setActiveIdx((prev) => (prev + 1) % images.length);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowLeft' && images.length > 1) {
+        setActiveIdx((prev) => (prev - 1 + images.length) % images.length);
+      } else if (e.key === 'ArrowRight' && images.length > 1) {
+        setActiveIdx((prev) => (prev + 1) % images.length);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [images.length, onClose]);
 
   const hasDiscount =
     product.discountType !== 'none' &&
@@ -76,23 +116,110 @@ export function ProductDetailModal({
 
         {/* Scrollable content */}
         <div className="flex-1 overflow-y-auto">
-          {/* Product image */}
-          <div className="relative aspect-[16/10] w-full bg-neutral-100">
-            {!imgError && product.imageUrl ? (
+          {/* Product image carousel */}
+          <div
+            className={`relative aspect-[16/10] w-full select-none overflow-hidden bg-neutral-100 ${
+              images.length > 1 ? 'cursor-pointer' : ''
+            }`}
+            onClick={() => {
+              if (images.length > 1) goNext();
+            }}
+            onTouchStart={(e) => {
+              touchStartX.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              if (touchStartX.current === null || images.length <= 1) return;
+              const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+              const dx = endX - touchStartX.current;
+              touchStartX.current = null;
+              if (Math.abs(dx) >= 40) {
+                if (dx < 0) goNext();
+                else goPrev();
+              }
+            }}
+          >
+            {!showPlaceholder ? (
               <img
-                src={product.imageUrl}
-                alt={product.name}
+                key={activeUrl}
+                src={activeUrl}
+                alt={`${product.name} — şəkil ${safeIdx + 1}`}
                 referrerPolicy="no-referrer"
-                onError={() => setImgError(true)}
+                onError={() =>
+                  setFailedUrls((prev) => ({ ...prev, [activeUrl]: true }))
+                }
                 className="h-full w-full object-cover"
               />
             ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-neutral-100 text-neutral-400">
-                <UtensilsCrossed className="h-10 w-10" />
-                <span className="text-sm font-medium">{product.name}</span>
-              </div>
+              <SushizzaPlaceholder />
             )}
+
+            {images.length > 1 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goPrev();
+                  }}
+                  aria-label="Əvvəlki şəkil"
+                  className="absolute left-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-xs transition-colors hover:bg-black/70"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goNext();
+                  }}
+                  aria-label="Növbəti şəkil"
+                  className="absolute right-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-xs transition-colors hover:bg-black/70"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+                <span className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-xs font-semibold tabular-nums text-white backdrop-blur-xs">
+                  {safeIdx + 1} / {images.length}
+                </span>
+              </>
+            ) : null}
           </div>
+
+          {/* Thumbnail strip for multi-image products */}
+          {images.length > 1 ? (
+            <div className="flex items-center gap-2 overflow-x-auto border-b border-neutral-100 bg-neutral-50/70 px-5 py-3 sm:px-6">
+              {images.map((url, idx) => {
+                const isActive = idx === safeIdx;
+                const thumbFailed = Boolean(failedUrls[url]);
+                return (
+                  <button
+                    key={`${url}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveIdx(idx)}
+                    aria-label={`Şəkil ${idx + 1}`}
+                    className={`relative h-14 w-16 shrink-0 overflow-hidden rounded-lg transition-all ${
+                      isActive
+                        ? 'ring-2 ring-[#DC1414] ring-offset-1'
+                        : 'opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    {thumbFailed ? (
+                      <SushizzaPlaceholder compact />
+                    ) : (
+                      <img
+                        src={url}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedUrls((prev) => ({ ...prev, [url]: true }))
+                        }
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           <div className="space-y-5 p-5 sm:p-6">
             {/* Header info */}

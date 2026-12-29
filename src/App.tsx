@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   MessageCircle,
   Plus,
   Search,
@@ -9,6 +11,7 @@ import {
 import {
   formatAZN,
   getDiscountedBasePrice,
+  getProductImages,
   type AppliedPromoResult,
   type CartItem,
   type Product,
@@ -29,6 +32,7 @@ import { CartDrawer } from './components/CartDrawer.tsx';
 import { PasswordModal } from './components/PasswordModal.tsx';
 import { ProductDetailModal } from './components/ProductDetailModal.tsx';
 import { SushiLoader } from './components/SushiLoader.tsx';
+import { SushizzaPlaceholder } from './components/SushizzaPlaceholder.tsx';
 
 const DEFAULT_LOGO = '/assets/aistudio/image_9ed962ab.png';
 
@@ -498,12 +502,34 @@ interface ProductCardProps {
 }
 
 function ProductCard({ product, onOpen }: ProductCardProps) {
-  const [imgError, setImgError] = useState(false);
+  const images = useMemo(() => getProductImages(product), [product]);
+  const [imgIdx, setImgIdx] = useState(0);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setImgIdx(0);
+    setFailedUrls({});
+  }, [product.id, images.length]);
+
+  const safeIdx = images.length > 0 ? Math.min(imgIdx, images.length - 1) : 0;
+  const activeUrl = images[safeIdx] || '';
+  const showPlaceholder = !activeUrl || Boolean(failedUrls[activeUrl]);
+
   const hasDiscount =
     product.discountType !== 'none' &&
     Boolean(product.discountType) &&
     (product.discountValue || 0) > 0;
   const finalPrice = getDiscountedBasePrice(product);
+
+  const handlePrev = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setImgIdx((prev) => (prev - 1 + images.length) % images.length);
+  };
+
+  const handleNext = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setImgIdx((prev) => (prev + 1) % images.length);
+  };
 
   return (
     <article
@@ -520,20 +546,52 @@ function ProductCard({ product, onOpen }: ProductCardProps) {
     >
       {/* Product Photo */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-neutral-100">
-        {!imgError && product.imageUrl ? (
+        {!showPlaceholder ? (
           <img
-            src={product.imageUrl}
+            src={activeUrl}
             alt={product.name}
             referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
+            onError={() =>
+              setFailedUrls((prev) => ({ ...prev, [activeUrl]: true }))
+            }
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-neutral-400">
-            <UtensilsCrossed className="h-8 w-8" />
-            <span className="text-xs font-medium">{product.name}</span>
-          </div>
+          <SushizzaPlaceholder />
         )}
+
+        {images.length > 1 ? (
+          <>
+            <button
+              type="button"
+              onClick={handlePrev}
+              aria-label="Əvvəlki şəkil"
+              className="absolute left-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-xs transition-opacity hover:bg-black/65 sm:opacity-0 sm:group-hover:opacity-100"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNext}
+              aria-label="Növbəti şəkil"
+              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-xs transition-opacity hover:bg-black/65 sm:opacity-0 sm:group-hover:opacity-100"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <div className="pointer-events-none absolute inset-x-0 bottom-2 flex items-center justify-center gap-1.5">
+              {images.map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`h-1.5 rounded-full transition-all ${
+                    idx === safeIdx
+                      ? 'w-4 bg-white shadow-xs'
+                      : 'w-1.5 bg-white/55'
+                  }`}
+                />
+              ))}
+            </div>
+          </>
+        ) : null}
       </div>
 
       {/* Clean Card Content */}

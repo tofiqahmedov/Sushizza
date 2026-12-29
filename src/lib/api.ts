@@ -7,6 +7,7 @@ import type {
   StoreAdminData,
   StorePublicData,
 } from '../../shared/types.ts';
+import { isImageFile, uploadImageJson } from './imageUpload.ts';
 
 async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, options);
@@ -195,7 +196,17 @@ export async function uploadMediaFile(
   token: string,
   file: File
 ): Promise<{ url: string; mediaType: 'image' | 'video' }> {
-  const mime = file.type || (file.name.toLowerCase().endsWith('.mp4') ? 'video/mp4' : 'image/jpeg');
+  if (isImageFile(file)) {
+    return uploadImageJson(token, file);
+  }
+  const lower = (file.name || '').toLowerCase();
+  const mime =
+    file.type ||
+    (lower.endsWith('.webm')
+      ? 'video/webm'
+      : lower.endsWith('.mov')
+        ? 'video/quicktime'
+        : 'video/mp4');
   const res = await fetch('/api/upload', {
     method: 'POST',
     headers: {
