@@ -23,6 +23,7 @@ import {
 import {
   fetchAdminStore,
   fetchPublicStore,
+  fetchStoreVersion,
   loginAdmin,
   logoutAdmin,
 } from './lib/api.ts';
@@ -58,6 +59,8 @@ export default function App() {
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
   const splashTimerRef = useRef<number | null>(null);
+  const storeVersionRef = useRef<string>('');
+  const syncInFlightRef = useRef<boolean>(false);
 
   // Ephemeral customer state (intentionally NOT saved to localStorage/sessionStorage)
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -77,7 +80,11 @@ export default function App() {
   const loadStore = useCallback(async (isInitial = false) => {
     try {
       const data = await fetchPublicStore();
+      if (data.version) storeVersionRef.current = data.version;
       setStore(data);
+      setActiveProduct((prev) =>
+        prev ? data.products.find((p) => p.id === prev.id) || null : null
+      );
       setLoadError('');
       if (isInitial) {
         const waitMs = pickSplashDurationMs(data.splashSettings);
@@ -107,9 +114,71 @@ export default function App() {
     await loadStore(false);
     if (adminToken) {
       const nextAdmin = await fetchAdminStore(adminToken);
+      if (nextAdmin.version) storeVersionRef.current = nextAdmin.version;
       setAdminData(nextAdmin);
     }
   }, [adminToken, loadStore]);
+
+  // Real-time cross-device sync: updates all open devices/tabs whenever any admin edit happens
+  useEffect(() => {
+    let cancelled = false;
+
+    const checkForUpdates = async () => {
+      if (cancelled || syncInFlightRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      syncInFlightRef.current = true;
+      try {
+        const { version } = await fetchStoreVersion();
+        if (cancelled || !version) return;
+        if (storeVersionRef.current && version === storeVersionRef.current) return;
+        const fresh = await fetchPublicStore();
+        if (cancelled) return;
+        storeVersionRef.current = fresh.version || version;
+        setStore(fresh);
+        setActiveProduct((prev) =>
+          prev ? fresh.products.find((p) => p.id === prev.id) || null : null
+        );
+        setLoadError('');
+        if (adminToken) {
+          try {
+            const freshAdmin = await fetchAdminStore(adminToken);
+            if (!cancelled) {
+              setAdminData(freshAdmin);
+              if (freshAdmin.version) storeVersionRef.current = freshAdmin.version;
+            }
+          } catch {
+            // keep existing admin view on transient network glitch
+          }
+        }
+      } catch {
+        // silent retry on next tick
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void checkForUpdates();
+    }, 3500);
+
+    const handleVisibleOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdates();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibleOrFocus);
+    window.addEventListener('online', handleVisibleOrFocus);
+    document.addEventListener('visibilitychange', handleVisibleOrFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibleOrFocus);
+      window.removeEventListener('online', handleVisibleOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibleOrFocus);
+    };
+  }, [adminToken]);
 
   const showToastMessage = (msg: string) => {
     setToast(msg);

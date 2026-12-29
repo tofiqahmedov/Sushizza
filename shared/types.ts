@@ -76,10 +76,12 @@ export interface StorePublicData {
   products: Product[];
   banners: BannerItem[];
   whatsappNumber: string;
+  version?: string;
 }
 
 export interface StoreAdminData extends StorePublicData {
   promos: PromoCode[];
+  storageMode?: 'supabase' | 'local' | 'ephemeral';
 }
 
 export interface CartItem {

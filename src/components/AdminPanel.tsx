@@ -477,6 +477,11 @@ export function AdminPanel({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {data.storageMode === 'ephemeral' ? (
+            <div className="mb-4 rounded-xl border border-[#F5B800] bg-[#FFFBEB] px-4 py-3 text-xs font-medium text-[#161618]">
+              <strong>Diqqət:</strong> Hazırda müvəqqəti yaddaş (Vercel /tmp) işləyir. Dəyişikliklərin həmişəlik qalması və bütün cihazlarda eyni görünməsi üçün Vercel → Settings → Environment Variables bölməsinə <strong>SUPABASE_URL</strong> və <strong>SUPABASE_SERVICE_ROLE_KEY</strong> əlavə edib yenidən deploy edin.
+            </div>
+          ) : null}
           {tab === 'products' ? (
             <div className="space-y-6">
               {/* Product form */}

@@ -38,6 +38,8 @@ const RECEIPTS_DIR = path.resolve(DATA_DIR, 'receipts');
 const STORE_FILE = path.resolve(DATA_DIR, 'store.json');
 
 const WHATSAPP_NUMBER = '994606655555';
+const DEFAULT_ADMIN_PASSCODE = (process.env.ADMIN_PASSCODE || 'kassap2026').trim();
+const LEGACY_ADMIN_PASSCODE = 'sushizza2026';
 const DEFAULT_LOGO_URL = '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg';
 const DEFAULT_BANNER_URL = '/src/assets/images/kassap_doner_banner_1798565035501.jpg';
 const LEGACY_BANNER_URL = '/src/assets/images/hero_sushizza_combo_1798557422621.jpg';
@@ -91,9 +93,8 @@ function verifyPassword(password: string, storedHash: string): boolean {
 
 function createInitialStore(): PersistedStore {
   const now = new Date().toISOString();
-  const initialPass = (process.env.ADMIN_PASSCODE || 'sushizza2026').trim();
   return {
-    adminPasswordHash: hashPassword(initialPass),
+    adminPasswordHash: hashPassword(DEFAULT_ADMIN_PASSCODE),
     profileImageUrl: DEFAULT_LOGO_URL,
     whatsappNumber: WHATSAPP_NUMBER,
     splashSettings: {
@@ -220,8 +221,14 @@ function loadStore(): PersistedStore {
                 : b
             )
           : [];
-        return {
-          adminPasswordHash: parsed.adminPasswordHash,
+        const shouldMigratePass =
+          !parsed.adminPasswordHash ||
+          verifyPassword(LEGACY_ADMIN_PASSCODE, parsed.adminPasswordHash);
+        const migratedPasswordHash = shouldMigratePass
+          ? hashPassword(DEFAULT_ADMIN_PASSCODE)
+          : parsed.adminPasswordHash;
+        const migratedStore: PersistedStore = {
+          adminPasswordHash: migratedPasswordHash,
           profileImageUrl: migratedProf,
           whatsappNumber: migratedWa,
           splashSettings: normalizeSplashSettings(parsed.splashSettings),
@@ -229,6 +236,15 @@ function loadStore(): PersistedStore {
           products: Array.isArray(parsed.products) ? parsed.products : [],
           promos: Array.isArray(parsed.promos) ? parsed.promos : [],
         };
+        if (
+          shouldMigratePass ||
+          migratedProf !== rawProf ||
+          migratedWa !== rawWa ||
+          JSON.stringify(migratedBanners) !== JSON.stringify(parsed.banners || [])
+        ) {
+          saveStore(migratedStore);
+        }
+        return migratedStore;
       }
     }
   } catch (err) {
@@ -250,6 +266,23 @@ let lastSupabaseProbeAt = 0;
 let supabaseSchemaMissingLogged = false;
 const SUPABASE_REPROBE_MS = 10_000;
 
+async function migrateLegacyPasswordInSupabase(): Promise<void> {
+  if (!usingSupabase) return;
+  if (!store.adminPasswordHash || verifyPassword(LEGACY_ADMIN_PASSCODE, store.adminPasswordHash)) {
+    const nextHash = hashPassword(DEFAULT_ADMIN_PASSCODE);
+    try {
+      await dbUpdateSettings({ adminPasswordHash: nextHash });
+      store.adminPasswordHash = nextHash;
+      console.log('[Store] Migrated default admin password to kassap2026 in Supabase');
+    } catch (err) {
+      console.warn(
+        '[Store] Failed to persist password migration to Supabase:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+}
+
 async function tryConnectSupabase(seedSource: PersistedStore): Promise<boolean> {
   if (!isSupabaseConfigured) return false;
   lastSupabaseProbeAt = Date.now();
@@ -260,7 +293,7 @@ async function tryConnectSupabase(seedSource: PersistedStore): Promise<boolean> 
       if (!supabaseSchemaMissingLogged) {
         supabaseSchemaMissingLogged = true;
         console.warn(
-          '[Store] Supabase qoşuldu, lakin cədvəllər hələ yaradılmayıb. Zəhmət olmasa supabase/schema.sql skriptini Supabase SQL Editor-da icra edin. Hazırda lokal yaddaş işləyir.'
+          '[Store] Supabase qoşuldu, lakin cədvəllər hələ yaradılmayıb. Zəhmət olmasa supabase/schema.sql skriptini Supabase SQL Editor-da icra edin.'
         );
       }
       return false;
@@ -268,12 +301,13 @@ async function tryConnectSupabase(seedSource: PersistedStore): Promise<boolean> 
     store = await loadSupabaseStore();
     usingSupabase = true;
     supabaseSchemaMissingLogged = false;
+    await migrateLegacyPasswordInSupabase();
     console.log('[Store] Connected to Supabase PostgreSQL & Storage');
     return true;
   } catch (err) {
     usingSupabase = false;
     console.warn(
-      '[Store] Supabase connection pending, continuing on local disk:',
+      '[Store] Supabase connection pending:',
       err instanceof Error ? err.message : err
     );
     return false;
@@ -284,14 +318,28 @@ async function initStore(): Promise<void> {
   const localInitial = loadStore();
   store = localInitial;
   if (!isSupabaseConfigured) {
-    console.log('[Store] Using local disk store (add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY in Secrets to enable Supabase)');
+    console.log(
+      IS_VERCEL
+        ? '[Store] WARNING: Running on Vercel without SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY — changes in /tmp will reset!'
+        : '[Store] Using local disk store (data/store.json)'
+    );
     return;
   }
   await tryConnectSupabase(localInitial);
 }
 
 async function refreshStoreIfSupabase(): Promise<void> {
-  if (!isSupabaseConfigured) return;
+  if (!isSupabaseConfigured) {
+    // Re-read local store.json when not on Vercel so multi-tab/restart consistency stays exact
+    if (!IS_VERCEL && fs.existsSync(STORE_FILE)) {
+      try {
+        store = loadStore();
+      } catch {
+        // keep current in-memory store
+      }
+    }
+    return;
+  }
   if (!usingSupabase) {
     if (Date.now() - lastSupabaseProbeAt >= SUPABASE_REPROBE_MS) {
       await tryConnectSupabase(store);
@@ -300,9 +348,64 @@ async function refreshStoreIfSupabase(): Promise<void> {
   }
   try {
     store = await loadSupabaseStore();
+    await migrateLegacyPasswordInSupabase();
   } catch (err) {
     console.warn('[Store] Supabase refresh warning:', err instanceof Error ? err.message : err);
   }
+}
+
+/**
+ * Ensures writes ALWAYS hit the canonical persistent database (Supabase when configured)
+ * and never silently fall back to ephemeral /tmp storage or operate on stale instance memory.
+ */
+async function ensureFreshStoreForWrite(): Promise<void> {
+  if (!isSupabaseConfigured) {
+    if (!IS_VERCEL && fs.existsSync(STORE_FILE)) {
+      try {
+        store = loadStore();
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+  if (!usingSupabase) {
+    const ok = await tryConnectSupabase(store);
+    if (!ok) {
+      throw new Error(
+        'Verilənlər bazasına (Supabase) qoşulma alınmadı. Dəyişikliklərin itməməsi üçün əməliyyat dayandırıldı. Zəhmət olmasa Supabase ayarlarını yoxlayın.'
+      );
+    }
+    return;
+  }
+  store = await loadSupabaseStore();
+  await migrateLegacyPasswordInSupabase();
+}
+
+function setNoCacheHeaders(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+}
+
+function getStorageMode(): 'supabase' | 'local' | 'ephemeral' {
+  if (usingSupabase) return 'supabase';
+  if (IS_VERCEL) return 'ephemeral';
+  return 'local';
+}
+
+function computeStoreVersion(): string {
+  const payload = JSON.stringify({
+    profileImageUrl: store.profileImageUrl,
+    whatsappNumber: store.whatsappNumber,
+    splashSettings: store.splashSettings,
+    products: store.products,
+    banners: [...store.banners].sort((a, b) => a.order - b.order),
+    promos: store.promos,
+  });
+  return crypto.createHash('sha1').update(payload).digest('hex').slice(0, 12);
 }
 
 function normalizeSplashSettings(input: unknown): SplashSettings {
@@ -436,6 +539,7 @@ function getPublicStore(): StorePublicData {
     whatsappNumber: store.whatsappNumber,
     products: store.products,
     banners: [...store.banners].sort((a, b) => a.order - b.order),
+    version: computeStoreVersion(),
   };
 }
 
@@ -443,6 +547,7 @@ function getAdminStore(): StoreAdminData {
   return {
     ...getPublicStore(),
     promos: store.promos,
+    storageMode: getStorageMode(),
   };
 }
 
@@ -695,6 +800,7 @@ export function createApiApp() {
           });
           return;
         }
+        await ensureFreshStoreForWrite();
         const filename = `${crypto.randomUUID()}.${ext}`;
         if (usingSupabase) {
           const publicUrl = await uploadToSupabaseStorage(
@@ -746,6 +852,7 @@ export function createApiApp() {
         return;
       }
 
+      await ensureFreshStoreForWrite();
       const filename = `${crypto.randomUUID()}.${ext}`;
       if (usingSupabase) {
         const publicUrl = await uploadToSupabaseStorage(`uploads/${filename}`, buf, mime);
@@ -799,10 +906,17 @@ export function createApiApp() {
     }
   });
 
+  // Lightweight store version check for instant live sync across all devices
+  app.get('/api/store/version', async (_req, res) => {
+    await refreshStoreIfSupabase();
+    setNoCacheHeaders(res);
+    res.json({ version: computeStoreVersion() });
+  });
+
   // Public store data
   app.get('/api/store', async (_req, res) => {
     await refreshStoreIfSupabase();
-    res.setHeader('Cache-Control', 'no-store');
+    setNoCacheHeaders(res);
     res.json(getPublicStore());
   });
 
@@ -950,12 +1064,19 @@ export function createApiApp() {
   // Admin full data
   app.get('/api/admin/data', requireAdmin, async (_req, res) => {
     await refreshStoreIfSupabase();
-    res.setHeader('Cache-Control', 'no-store');
+    setNoCacheHeaders(res);
     res.json(getAdminStore());
   });
 
   // Admin settings (profile photo, WhatsApp number, splash timing, password)
   app.put('/api/admin/settings', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const body = req.body || {};
     let nextPasswordHash: string | undefined;
     let nextProfileUrl: string | undefined;
@@ -1006,6 +1127,13 @@ export function createApiApp() {
 
   // Admin products CRUD
   app.post('/api/admin/products', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const body = req.body || {};
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
     const category = typeof body.category === 'string' ? body.category.trim().slice(0, 60) || 'Digər' : 'Digər';
@@ -1053,6 +1181,13 @@ export function createApiApp() {
   });
 
   app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const idx = store.products.findIndex((p) => p.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Məhsul tapılmadı' });
@@ -1119,6 +1254,13 @@ export function createApiApp() {
   });
 
   app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const before = store.products.length;
     const nextProducts = store.products.filter((p) => p.id !== req.params.id);
     if (nextProducts.length === before) {
@@ -1139,6 +1281,13 @@ export function createApiApp() {
 
   // Admin banners CRUD
   app.post('/api/admin/banners', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const body = req.body || {};
     const mediaType = body.mediaType === 'video' ? 'video' : 'image';
     const mediaUrl = sanitizeUrlOrPath(body.mediaUrl);
@@ -1191,6 +1340,13 @@ export function createApiApp() {
   });
 
   app.put('/api/admin/banners/reorder', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
     const byId = new Map(store.banners.map((b) => [b.id, b]));
     const reordered: BannerItem[] = [];
@@ -1217,6 +1373,13 @@ export function createApiApp() {
   });
 
   app.put('/api/admin/banners/:id', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const idx = store.banners.findIndex((b) => b.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Banner tapılmadı' });
@@ -1265,6 +1428,13 @@ export function createApiApp() {
   });
 
   app.delete('/api/admin/banners/:id', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const before = store.banners.length;
     const nextBanners = store.banners
       .filter((b) => b.id !== req.params.id)
@@ -1288,6 +1458,13 @@ export function createApiApp() {
 
   // Admin promo codes CRUD
   app.post('/api/admin/promos', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const body = req.body || {};
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase().slice(0, 40) : '';
     const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
@@ -1330,6 +1507,13 @@ export function createApiApp() {
   });
 
   app.put('/api/admin/promos/:id', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const idx = store.promos.findIndex((p) => p.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'Promo kod tapılmadı' });
@@ -1381,6 +1565,13 @@ export function createApiApp() {
   });
 
   app.delete('/api/admin/promos/:id', requireAdmin, async (req, res) => {
+    try {
+      await ensureFreshStoreForWrite();
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Verilənlər bazası əlçatan deyil' });
+      return;
+    }
+    setNoCacheHeaders(res);
     const before = store.promos.length;
     const nextPromos = store.promos.filter((p) => p.id !== req.params.id);
     if (nextPromos.length === before) {

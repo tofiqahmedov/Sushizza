@@ -35,8 +35,16 @@ function authHeaders(token: string, extra?: Record<string, string>): HeadersInit
   };
 }
 
+export function fetchStoreVersion(): Promise<{ version: string }> {
+  return requestJson<{ version: string }>(`/api/store/version?_t=${Date.now()}`, {
+    cache: 'no-store',
+  });
+}
+
 export function fetchPublicStore(): Promise<StorePublicData> {
-  return requestJson<StorePublicData>('/api/store', { cache: 'no-store' });
+  return requestJson<StorePublicData>(`/api/store?_t=${Date.now()}`, {
+    cache: 'no-store',
+  });
 }
 
 export function validatePromoCode(code: string, subtotal: number): Promise<AppliedPromoResult> {
@@ -73,7 +81,7 @@ export function logoutAdmin(token: string): Promise<{ ok: boolean }> {
 }
 
 export function fetchAdminStore(token: string): Promise<StoreAdminData> {
-  return requestJson<StoreAdminData>('/api/admin/data', {
+  return requestJson<StoreAdminData>(`/api/admin/data?_t=${Date.now()}`, {
     headers: authHeaders(token),
     cache: 'no-store',
   });

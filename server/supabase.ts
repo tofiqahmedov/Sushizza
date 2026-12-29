@@ -291,24 +291,45 @@ export async function loadSupabaseStore(): Promise<SupabaseStoreSnapshot> {
 
   const rawProfile = String(s.profile_image_url || '').trim();
   const rawWhatsapp = String(s.whatsapp_number || '').trim();
-  const migratedProfile =
+  const needsProfileMigration =
     !rawProfile ||
     rawProfile === '/assets/aistudio/image_9ed962ab.png' ||
-    rawProfile === '/assets/aistudio/image_2d43f399.png'
-      ? '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'
-      : rawProfile;
-  const migratedWhatsapp =
-    !rawWhatsapp || rawWhatsapp === '994603909696'
-      ? '994606655555'
-      : rawWhatsapp;
+    rawProfile === '/assets/aistudio/image_2d43f399.png';
+  const migratedProfile = needsProfileMigration
+    ? '/assets/aistudio/image_5ca1ee8c_8aa4f19a.jpg'
+    : rawProfile;
+  const needsWhatsappMigration = !rawWhatsapp || rawWhatsapp === '994603909696';
+  const migratedWhatsapp = needsWhatsappMigration ? '994606655555' : rawWhatsapp;
+
+  if (needsProfileMigration || needsWhatsappMigration) {
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (needsProfileMigration) patch.profile_image_url = migratedProfile;
+    if (needsWhatsappMigration) patch.whatsapp_number = migratedWhatsapp;
+    supabase
+      .from('store_settings')
+      .update(patch)
+      .eq('id', 1)
+      .then(({ error }) => {
+        if (error) console.warn('[Supabase] migration settings update skipped:', error.message);
+      });
+  }
+
   const migratedBanners = (bannersRes.data || []).map((r) => {
     const mapped = mapBannerRow(r as Record<string, unknown>);
     if (mapped.mediaUrl === '/src/assets/images/hero_sushizza_combo_1798557422621.jpg') {
-      return {
+      const updatedBanner: BannerItem = {
         ...mapped,
         mediaUrl: '/src/assets/images/kassap_doner_banner_1798565035501.jpg',
         title: 'Kassap Döner — Əsl Dad',
       };
+      supabase
+        .from('banners')
+        .update({ media_url: updatedBanner.mediaUrl, title: updatedBanner.title })
+        .eq('id', updatedBanner.id)
+        .then(({ error }) => {
+          if (error) console.warn('[Supabase] migration banner update skipped:', error.message);
+        });
+      return updatedBanner;
     }
     return mapped;
   });
